@@ -539,6 +539,8 @@ void RevealBand(float dy, float h) {
     }
 }
 
+}  // namespace
+
 void RevealCaret() {
     if (g.sourceView) { SourceRevealCaret(); return; }
     if (!g.editing || g.doc.blocks.empty()) return;
@@ -566,6 +568,7 @@ void RevealCaret() {
     }
 }
 
+namespace {
 // A screen reader hears about a change of the text or of the selection once the typing or the moves pause (§12.8):
 // every change re-arms the timer, and its tick raises what is pending.
 void UiaLater(bool text) {

@@ -6449,6 +6449,29 @@ def test_table_resize():
         close_edit(proc, h)
 
 
+def test_drag_release_outside():
+    doc = OUT / "drag-release.md"
+    doc.write_text("\n\n".join(f"Paragraph {i:03d} with a full line of selectable text." for i in range(160)),
+                   encoding="utf-8")
+    proc, h = launch_edit(doc, size="--size=800x535")
+    try:
+        cmd(h, "EDIT_TOGGLE")
+        wheel(h, 300, 240, -4, wait=0.8)
+        settle(h)
+        x = q(h, "TEXT_LEFT") + 32
+        post(h, WM_LBUTTONDOWN, MK_LBUTTON, lp(x, 150))
+        post(h, WM_MOUSEMOVE, MK_LBUTTON, lp(x + 70, 165))
+        wheel(h, x + 70, 165, -3, wait=0.8)
+        before = q(h, "CARET")
+        post(h, WM_LBUTTONUP, 0, lp(x + 70, 20), wait=0.3)
+        after = q(h, "CARET")
+        return check("releasing a selection over the toolbar reveals its hidden endpoint",
+                     before != -1 and ctypes.c_short(before >> 16).value < 44 and
+                     after != -1 and 44 <= ctypes.c_short(after >> 16).value < 535)
+    finally:
+        close_edit(proc, h)
+
+
 def test_sidebar_and_fonts():
     docs = [OUT / "sidebar-first.md", OUT / "sidebar-second.md"]
     for doc in docs:
@@ -6497,6 +6520,7 @@ def main():
     ok = True
     tests = [("basics", lambda: test_basics(doc)), ("hscroll", lambda: test_hscroll(doc)), ("outline", test_outline),
              ("source_view", test_source_view), ("table_resize", test_table_resize), ("sidebar_fonts", test_sidebar_and_fonts),
+             ("edit_drag_release", test_drag_release_outside),
              ("positions", lambda: test_positions(doc)), ("find", test_find), ("start_screen", test_start_screen),
              ("links", lambda: test_links(doc)), ("footnotes", test_footnotes), ("html", test_html),
              ("remote_images", test_remote_images), ("svg", test_svg), ("languages", test_languages),

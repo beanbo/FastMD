@@ -934,6 +934,8 @@ static void OnLButtonUp(int mx, int my) {
         }
         return;
     }
+    // At the end of autoscroll, the nearest text stop can still lie under the toolbar or beyond the last visible row.
+    if (g.selecting && g.editing && (my / Scale() <= SelectTop() || my / Scale() >= ViewH())) RevealCaret();
     g.selecting = false;
     int dx = mx - g.downX, dy = my - g.downY;
     if (g.dragKind == DRAG_TEXT) {  // a press inside a selection that never moved was a click after all

@@ -708,6 +708,7 @@ void SourceRevealCaret();                                      // scroll the sou
 bool SourceCommand(UINT id);
 void EditMouseDown(float x, float y, WPARAM keys, int clickCount);  // a press on the document
 void EditMouseDrag(float x, float y);  // the button is down and the mouse moves: the selection follows
+void RevealCaret();                    // keep the edit caret inside the unobstructed document viewport
 bool EditContextPoint(float x, float y);  // right-click outside the selection moves the caret there first
 void EditContextMenu(int sx, int sy, bool keyboard);
 bool EditTripleClickCancels(float x, float y);  // a third click right after the double click that entered (UX-5)
