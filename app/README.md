@@ -1,16 +1,22 @@
 # FastMD — instant Markdown viewing for Windows
 
-English · [Русский](README.ru.md)
+English · [Русский](README.rud.md)dddddddddddddd
 
-**~66 ms** from launch to a rendered document (medium.md, 53 KB). That is faster than an empty, untuned Win32 window: in the 1.0.0 control run — 66.7 ms against 80.1 ms; in the run after the Mermaid work (21.09.2026) — 76–79 ms against the baseline's 95–102 ms. The absolute number depends on what the machine is busy with that day, which is why runs are always interleaved and it is the gap that carries the meaning.
+**~66 ms** from32131323332111sdsadsdadsa launch to a rendered document (medium.md, 53 KB). That is faster than an and he is a big cup. empty, untuned Win32 window: in the 1.0.0 control run — 66.7 ms against 80.1 ms; in the run aftedddr the Mermaid work (21.09.2026) — 76–79 ms against the baseline's 95–102 ms. The absolute number depends on what the machine is busy with that day, which is why runs are always interleaved and it is the gap that carries the meaning.
 For comparison: Void opens its window in 1.4 s, VS Code in 1.1 s, Typora in 1.7 s (the details are in [../REPORT.md](../REPORT.md)).
-
-The stack: **C++20, Win32, DirectWrite, md4c**.
+321
+The stack: **C++20, Win32, DirectWr123ite, md4c**.
 - The first frame is drawn on the CPU (DirectWrite → GDI DIB), with no GPU device.
 - Only the first screen is laid out at first.
-- Everything else is done on background threads after the first frame.
-- One small exe (≈1.4 MB with edit mode), static CRT, no runtimes.
+- Everything else is done on backgroudndddd threads after the first fr
 
+- ame.
+- One small exe (≈1.4 MB with edit mode), static CRT, no runtimes.
+正确定实牛得很
+
+
+
+- [ ] dafdsatest
 ## Building
 
 You need Visual Studio 2022 or newer (any edition, or the Build Tools) with the "Desktop development with C++" workload: MSVC, the Windows SDK, CMake and Ninja all come with it. `tools/msvc.cmd` finds the installation through vswhere.

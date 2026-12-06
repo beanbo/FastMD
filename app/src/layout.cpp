@@ -1,5 +1,6 @@
 // DirectWrite typography + per-block layout.
 #include "layout.h"
+#include "app.h"     // table width overrides live in the app state
 #include "canvas.h"  // pictures inside a line draw straight onto the canvas behind the text renderer
 
 namespace {
@@ -47,6 +48,7 @@ const wchar_t* FamilyFor(uint8_t set, int role, float px) {
         return pt <= 10.f ? L"Sitka Small" : pt <= 14.f ? L"Sitka Text" : pt <= 18.f ? L"Sitka Subheading"
              : pt <= 23.5f ? L"Sitka Heading" : pt <= 27.5f ? L"Sitka Display" : L"Sitka Banner";
     }
+    if (set == FONT_YAHEI) return L"Microsoft YaHei";
     return kRoles[role].display ? L"Segoe UI Variable Display" : px < 12.f ? L"Segoe UI Variable Small" : L"Segoe UI Variable Text";
 }
 }  // namespace
@@ -395,6 +397,39 @@ static float ApplyRuns(const Doc& d, const Typography& t, IDWriteTextLayout* L, 
     return tallest;
 }
 
+// ---- session-only table column widths ---------------------------------------------------------------------------
+// The structural key is the file path + column count + normalized header texts. A body edit re-parses the document
+// but leaves the key alone (the widths survive); editing a header or the column count starts from natural widths.
+static std::wstring NormalizedHeader(const Doc& d, const Cell& c) {
+    std::wstring s;
+    for (uint32_t i = 0; i < c.textLen; i++) {
+        wchar_t ch = d.text[c.textOff + i];
+        if (ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n') {
+            if (!s.empty() && s.back() != L' ') s.push_back(L' ');
+        } else s.push_back(ch);
+    }
+    while (!s.empty() && s.back() == L' ') s.pop_back();
+    return s;
+}
+
+std::wstring TableWidthFullKey(const App& a, const Doc& d, const Table& t) {
+    std::wstring key = a.path + L"\x1f" + std::to_wstring(t.cols);
+    for (uint32_t c = 0; c < t.cols; c++) {
+        key.push_back(L'\x1e');
+        key += NormalizedHeader(d, d.cells[t.cellOff + c]);
+    }
+    return key;
+}
+
+const std::vector<float>* TableWidthOverride(const App& a, const Doc& d, const Table& t) {
+    auto it = a.tableColW.find(TableWidthFullKey(a, d, t));
+    return it == a.tableColW.end() ? nullptr : &it->second;
+}
+
+void TableWidthSet(App& a, const Doc& d, const Table& t, const std::vector<float>& w) {
+    a.tableColW[TableWidthFullKey(a, d, t)] = w;
+}
+
 static TableLayout* LayoutTable(const Doc& d, const Typography& t, const Table& tb, float avail) {
     auto* tl = new TableLayout();
     size_t n = (size_t)tb.rows * tb.cols;
@@ -430,7 +465,11 @@ static TableLayout* LayoutTable(const Doc& d, const Typography& t, const Table& 
     float sumNat = 0, sumMin = 0;
     for (uint32_t c = 0; c < tb.cols; c++) { sumNat += colNat[c]; sumMin += colMin[c]; }
     tl->colW.resize(tb.cols);
-    if (sumNat + 1 <= avail || sumNat <= sumMin) tl->colW = colNat;
+    // A drag freezes every column at its on-screen width: keep the set even when it is wider than the page (the
+    // table then scrolls sideways through the existing wide-block scroller). The override never reaches the source.
+    if (const std::vector<float>* frozen = TableWidthOverride(g, d, tb); frozen && frozen->size() == tb.cols)
+        tl->colW = *frozen;
+    else if (sumNat + 1 <= avail || sumNat <= sumMin) tl->colW = colNat;
     else if (sumMin + 1 >= avail) tl->colW = colMin;
     else {
         float extra = avail - 1 - sumMin;

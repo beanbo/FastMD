@@ -1,29 +1,68 @@
-# build outputs
-app/build/
-app/out/
-app/tests/out/
+# --- C/C++ 编译产物与缓存 ---
+obj-cache/          # 截图里明确的编译缓存目录，必须忽略
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.exe
+*.out
 *.pdb
 *.ilk
+
+# --- 备份与临时目录 ---
+bak/                # 截图里的备份目录
+*.bak
+*.tmp
+*.swp
+*~
+
+# --- 构建目录（常见命名） ---
+build/
+cmake-build-*/
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+
+# --- 编辑器与系统 ---
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
+Desktop.ini
+
+# --- 文档/多语言（按需保留） ---
+# 注：截图里有 README.ru / REPORT.en 等多语言文档，
+# 如果是官方原文件请保留（不要忽略）；如果你自己生成的临时翻译可取消注释：
+# *.ru
+# *.en
+
+# 本地改动备份（不上传）
+bak/
+
+# 编译中间目录与缓存
+obj-cache/
+[Oo]bj/
+[Bb]in/
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+*.o
 *.obj
-__pycache__/
-*.pyc
+*.res
+*.tlog/
+*.pdb
+*.ilk
+*.exp
 
-# research / benchmark tooling and artefacts (tens of GB: toolchains, prototype builds, downloads)
-bench/.tools/
-bench/results/tmp/
-research/lab/
+# 测试临时产物（verify 脚本生成的截图、md、py、bin）
+app/tests/out/
 
-# prototypes: keep only their description (README.md with numbers and audit) and harness registration
-# (proto.json); the calibration floor and the product registration are kept whole
-bench/protos/**
-!bench/protos/*/
-!bench/protos/*/README.md
-!bench/protos/*/proto.json
-!bench/protos/baseline-win32/**
-bench/protos/baseline-win32/out/
-
-# Rust build output (formulas, diagrams)
-app/rust/target/
-
-# gprof output (app/tests/mingw/build.sh with -pg)
-gmon.out
+# 根目录临时图标
+/fastMd.ico

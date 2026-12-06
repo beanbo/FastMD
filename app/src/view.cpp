@@ -297,6 +297,53 @@ int HScrollBlockAt(float px, float py, bool* onBar) {
     return -1;
 }
 
+// A table's column divider under the point (edit mode only). The divider is the border itself, with a 4 DIP grab
+// zone; the last column's right border is included so a table can be widened past its natural width.
+int TableDividerAt(float px, float py, uint32_t* col) {
+    *col = 0;
+    if (!g.editing || g.sourceView || g.path.empty() || g.doc.blocks.empty()) return -1;
+    float docY = py + g.scrollY;
+    for (uint32_t k = FirstVisible(docY); k < g.doc.blocks.size(); k++) {
+        const Block& b = g.doc.blocks[k];
+        if (g.Y[k] > docY + 1) break;
+        if (docY < g.Y[k] - 1 || docY >= g.Y[k] + g.H[k] || b.kind != BK_TABLE ||
+            b.aux >= g.doc.tables.size())
+            continue;
+        BlockLayout* L = EnsureLayout(k);
+        if (!L || !L->table) continue;
+        float bx, bw;
+        BlockBox(k, &bx, &bw);
+        float maxW = TableMaxW(bx);
+        if (px < bx - 4 || px > bx + maxW + 4) continue;
+        float x0 = bx - HScrollOf(k), xx = x0;
+        const Table& t = g.doc.tables[b.aux];
+        for (uint32_t c = 0; c < t.cols; c++) {
+            xx += L->table->colW[c];
+            if (std::fabs(px - xx) <= 4.f && xx >= bx - 1 && xx <= bx + maxW + 1) {
+                *col = c;
+                return (int)k;
+            }
+        }
+    }
+    return -1;
+}
+
+void TableWidthChanged() {
+    // Only table blocks need new layouts; keep the reader's scroll and horizontal offsets.
+    for (size_t i = 0; i < g.cache.size(); i++) {
+        const Block& b = g.doc.blocks[i];
+        if (b.kind != BK_TABLE) continue;
+        delete g.cache[i];
+        g.cache[i] = nullptr;
+        if (g.cachedCount) g.cachedCount--;
+        g.known[i] = 0;
+    }
+    RecomputeY();
+    g.hxSerial++;  // a new frame key: the table's geometry changed without a document or scroll change
+    g.offscreenValid = false;
+    Invalidate();
+}
+
 static void DrawHScrollBar(uint32_t i) {
     bool flash = (int)i == g.hbarFlash && GetTickCount() < g.hbarFlashUntil;
     if ((int)i != g.hoverHBlock && (int)i != g.dragHBlock && !flash) return;
@@ -478,11 +525,16 @@ static void DrawTable(uint32_t i, const Block& b, BlockLayout* L, float x, float
     float x0 = x - HScrollOf(i);  // content origin (scrolled)
     float right = x0 + tl->width;
     if (clip) g.canvas->PushClip(x, y, x + maxW, y + tl->height);
+    // In the imported ColaMD themes P_ZEBRA is --table-header-bg (see theme.cpp), not a data-row stripe.
+    // Paint row 0 with it and leave the body rows plain there. GitHub light/dark keep their original
+    // zebra striping: their P_ZEBRA is the header colour too, so both uses are correct.
+    bool colaHeaderPalette = g.cfg.theme == TM_ELEGANT || g.cfg.theme == TM_NORD || g.cfg.theme == TM_WARM;
     float yy = y;
     for (uint32_t r = 0; r < t.rows; r++) {
         float rh = tl->rowH[r];
         if (yy > ViewH() + 1 || yy + rh < -1) { yy += rh; continue; }
-        if (r >= 2 && (r % 2) == 0) g.canvas->FillRect(x0, yy, right, yy + rh, P_ZEBRA);
+        if (r == 0) g.canvas->FillRect(x0, yy, right, yy + rh, P_ZEBRA);
+        else if (!colaHeaderPalette && r >= 2 && (r % 2) == 0) g.canvas->FillRect(x0, yy, right, yy + rh, P_ZEBRA);
         g.canvas->FillRect(x0, yy, right, yy + 1, P_BORDER);
         float xx = x0;
         for (uint32_t c = 0; c < t.cols; c++) {
@@ -526,6 +578,14 @@ static void DrawTable(uint32_t i, const Block& b, BlockLayout* L, float x, float
     float xx = x0;
     for (uint32_t c = 0; c <= t.cols; c++) {
         g.canvas->FillRect(xx, y, xx + 1, y + tl->height, P_BORDER);
+        bool grip = g.editing && !g.sourceView && c < t.cols &&
+                    (((int)i == g.hoverTableBlock && g.hoverTableCol == c) ||
+                     ((int)i == g.dragTableBlock && g.dragTableCol == c));
+        if (grip) {
+            g.canvas->FillRect(xx - 1, y, xx + 2, y + tl->height, P_ACCENT);
+            float mid = y + std::min(tl->height * 0.5f, 26.f);
+            g.canvas->FillRect(xx - 3, mid - 6, xx + 4, mid + 6, P_ACCENT);
+        }
         if (c < t.cols) xx += tl->colW[c];
     }
     if (clip) g.canvas->PopClip();
@@ -1040,7 +1100,8 @@ struct FrameKey {
     float scrollY = 0, textW = 0, wideW = 0, docH = 0, viewW = 0, viewH = 0, scale = 0, docLeft = 0;
     uint32_t selA = 0, selB = 0, caret = 0;
     int hoverLink = 0, hoverCode = 0, hoverHBlock = 0, hbarFlash = 0, focusLink = 0, dragHBlock = 0, tocHover = 0,
-        curMatch = 0, findHot = 0, recentHover = 0, hoverHeading = 0, hoverTask = 0;
+        curMatch = 0, findHot = 0, recentHover = 0, hoverHeading = 0, hoverTask = 0, hoverTableBlock = 0,
+        hoverTableCol = 0, dragTableBlock = 0;
     size_t matches = 0;
     bool hoverCopyBtn = false, hotHBar = false, hotScroll = false, dark = false, selecting = false, tocBtnHot = false,
          settingsBtnHot = false, draggingThumb = false, home = false, overText = false;
@@ -1088,6 +1149,9 @@ FrameKey CurrentKey() {
     k.recentHover = g.recentHover;
     k.hoverHeading = g.hoverHeading;
     k.hoverTask = g.hoverTask;
+    k.hoverTableBlock = g.hoverTableBlock;
+    k.hoverTableCol = (int)g.hoverTableCol;
+    k.dragTableBlock = g.dragTableBlock;
     k.matches = g.matches.size();
     k.hoverCopyBtn = g.hoverCopyBtn;
     k.hotHBar = g.hotHBar;
@@ -1150,6 +1214,46 @@ bool ScrollFrame(const FrameKey& k) {
 
 void ForceFullRedraw() { g_lastValid = false; }
 
+// Source view (Ctrl+/): draw g.src as plain monospace text, one line per row.
+static void DrawSourceView() {
+    float vh = ViewH();
+    float left = DocLeft() + Metrics::kPadX;
+    float lh = g.typo.lineH[R_CODE];
+    float y = Metrics::kPadTop - g.scrollY;
+    float maxW = DocW() - 2 * Metrics::kPadX;
+    size_t pos = 0;
+    while (pos < g.src.size() && y < vh) {
+        size_t eol = g.src.find(L'\n', pos);
+        if (eol == std::wstring::npos) eol = g.src.size();
+        std::wstring line = g.src.substr(pos, eol - pos);
+        IDWriteTextLayout* L = nullptr;
+        if (SUCCEEDED(g.dwf->CreateTextLayout(line.data(), (UINT32)line.size(), g.typo.fmt[R_CODE], maxW, 1e6f, &L)) && L) {
+            // Source view keeps its selection as plain raw offsets (g.srcAnchor/g.srcCaret). Draw the same
+            // highlight the document view uses, otherwise Shift+arrows / drag look like no selection at all.
+            if (g.editing && g.srcCaretOn && g.srcAnchor != g.srcCaret) {
+                uint32_t a = std::min(g.srcAnchor, g.srcCaret), b = std::max(g.srcAnchor, g.srcCaret);
+                uint32_t s = std::max(a, (uint32_t)pos), e = std::min(b, (uint32_t)eol);
+                if (s < e) FillTextRange(L, (uint32_t)pos, s, e, left, y, P_SELECTION);
+            }
+            g.canvas->Text(L, left, y, P_TEXT);
+            L->Release();
+        }
+        y += lh;
+        pos = eol + 1;
+    }
+    // Raw source caret: the WYSIWYG caret uses rendered-block coordinates, so draw the source one from
+    // SourceRect() (g.srcCaret is a plain offset into g.src). Blink phase comes from edit.cpp's TIMER_CARET.
+    if (g.editing && g.srcCaretOn && g.caretOn && g.caretVisible) {
+        float cx, cy, ch;
+        if (SourceRect(&cx, &cy, &ch) && cy + ch > 0.f && cy < vh) {
+            UINT sysW = 1;
+            SystemParametersInfoW(SPI_GETCARETWIDTH, 0, &sysW, 0);
+            float w = std::max(2.f, sysW * g.dpi / 96.f) / Scale();
+            g.canvas->FillRect(cx, cy, cx + w, cy + ch, P_TEXT);
+        }
+    }
+}
+
 void Render() {
     TrimCache();
     EnsureVisible();
@@ -1158,7 +1262,18 @@ void Render() {
     FrameKey k = CurrentKey();
     k.scrollY = g.scrollY;
     g.canvas->Begin();
-    if (ScrollFrame(k)) {
+    if (g.sourceView && !g.path.empty()) {
+        // Source view: always full redraw, set docH for the scrollbar
+        g.framesFull++;
+        g.canvas->Clear(P_BG);
+        float savedDocH = g.docH;
+        size_t numLines = 1;
+        for (wchar_t c : g.src) if (c == L'\n') numLines++;
+        g.docH = numLines * g.typo.lineH[R_CODE] + Metrics::kPadTop + Metrics::kPadBottom;
+        DrawSourceView();
+        DrawChrome();
+        g.docH = savedDocH;
+    } else if (ScrollFrame(k)) {
         g.framesPartial++;
     } else {
         g.framesFull++;

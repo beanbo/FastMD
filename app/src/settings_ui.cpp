@@ -37,8 +37,8 @@ std::wstring EditorLabel() {
 
 std::vector<std::wstring> Options(int row) {
     switch (row) {
-    case ROW_THEME: return {Tr(S_THEME_SYSTEM), Tr(S_THEME_LIGHT), Tr(S_THEME_DARK)};
-    case ROW_FONT: return {Tr(S_FONT_SEGOE), Tr(S_FONT_SITKA)};
+    case ROW_THEME: return {Tr(S_THEME_SYSTEM), Tr(S_THEME_LIGHT), Tr(S_THEME_DARK), Tr(S_THEME_ELEGANT), Tr(S_THEME_NORD), Tr(S_THEME_WARM)};
+    case ROW_FONT: return {Tr(S_FONT_SEGOE), Tr(S_FONT_SITKA), Tr(S_FONT_YAHEI)};
     case ROW_SIZE: {
         std::vector<std::wstring> v;
         for (int s : kSizes) v.push_back(std::to_wstring(s));
@@ -47,7 +47,7 @@ std::vector<std::wstring> Options(int row) {
     case ROW_COLUMN: return {Tr(S_COL_NARROW), Tr(S_COL_NORMAL), Tr(S_COL_WIDE), Tr(S_COL_FULL)};
     case ROW_WRAP: case ROW_SMOOTH: case ROW_UPDATE: case ROW_AUTOSAVE: return {Tr(S_OFF), Tr(S_ON)};
     case ROW_REMOTE: return {Tr(S_REMOTE_ALWAYS), Tr(S_REMOTE_ASK), Tr(S_REMOTE_NEVER)};
-    case ROW_LANG: return {Tr(S_LANG_SYSTEM), L"Русский", L"English"};
+    case ROW_LANG: return {Tr(S_LANG_SYSTEM), L"Русский", L"English", L"中文"};
     default: return {};
     }
 }

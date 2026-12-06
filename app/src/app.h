@@ -42,7 +42,8 @@ enum : UINT_PTR { TIMER_TOAST = 1, TIMER_RELOAD = 2, TIMER_AUTOSCROLL = 3, TIMER
                   // edit mode (§13.3); the bar slide runs in the message loop's animation branch, not on a timer
                   TIMER_CARET = 6, TIMER_EDIT_SAVE = 7, TIMER_EDIT_RETRY = 8, TIMER_EDIT_IDLE = 9, TIMER_EDIT_REPARSE = 10,
                   TIMER_EDIT_JOURNAL = 11, TIMER_EDIT_POPUP = 12, TIMER_EDIT_UI = 13,
-                  TIMER_TSF = 14 };  // once, after the first frame: the keyboard layout switch (window.cpp)
+                  TIMER_TSF = 14,        // once, after the first frame: the keyboard layout switch (window.cpp)
+                  TIMER_SOURCE_ENTER = 15 };  // Ctrl+/ while the full parse is pending: enter edit mode when ready
 
 // WM_COMMAND ids (menus; tests and automation drive the viewer with them too — keep the numbers stable)
 enum Cmd : UINT {
@@ -98,6 +99,10 @@ enum Query : UINT {
     Q_FRAME_STATS, Q_RENDERS, Q_EDIT_STATS, Q_EDIT_CARET_VISIBLE, Q_EDIT_CARET_PHASE, Q_EDIT_POPUP_STATE,
     Q_EDIT_ATOM, Q_EDIT_STRIP, Q_EDIT_RAW, Q_EDIT_BUBBLE, Q_EDIT_COLLAPSE = 75,
     Q_TSF = 76 /* 1 once the UI thread's own TSF thread manager is active (the layout switch, TIMER_TSF), else 0 */,
+    Q_SOURCE_VIEW = 77,  // 1 when the raw source view (Ctrl+/) is showing
+    // table column width resize (view-only; never written to the Markdown source)
+    Q_TABLE_COL_W = 78,       /* lp = block << 16 | column → width in 1/100 DIP, -1 none */
+    Q_TABLE_DIVIDER = 79,     /* lp = x | y << 16 (client px) → block << 16 | column, -1 none */
 };
 
 // what can be dragged out of the window, and the formats it is offered in (drag.cpp)
@@ -105,11 +110,11 @@ enum DragKind : int { DRAG_TEXT = 0, DRAG_LINK = 1, DRAG_IMAGE = 2 };
 enum DragFormat : uint32_t { DF_TEXT = 1, DF_HTML = 2, DF_RTF = 4, DF_URL = 8, DF_DIB = 16, DF_FILE = 32 };
 
 enum ColumnPreset : uint8_t { COL_NARROW = 0, COL_NORMAL, COL_WIDE, COL_FULL };
-enum LangSetting : uint8_t { LANG_AUTO = 0, LANG_RU, LANG_EN };
+enum LangSetting : uint8_t { LANG_AUTO = 0, LANG_RU, LANG_EN, LANG_ZH };
 
 struct Config {
-    bool noIme = true;          // ImmDisableIME(0) on the UI thread: ~10–30 ms saved; the find box lives on its own thread
-                                // (TSF itself, for the layout switch, is started after the first frame: TIMER_TSF)
+    bool noIme = false;         // IME is ON by default so edit mode accepts Chinese. --no-ime disables it on the UI
+                                // thread (~10-30 ms faster start) for read-only use; the find box has its own thread.
     bool noAnim = true;         // DWMWA_TRANSITIONS_FORCEDISABLED: document visible at once, no fade/zoom-in
     ThemeMode theme = TM_SYSTEM;
     float zoom = 1.f;
@@ -210,6 +215,11 @@ struct App {
     bool fullPending = false, loadFailed = false;
     bool scalingImages = false;    // a scaler thread is making display-size copies right now
     bool editing = false;          // edit mode (docs/EDIT-MODE.md; entered from Phase 2a on)
+    bool sourceView = false;       // Ctrl+/ toggle: show raw markdown source instead of rendered blocks
+    // source view's caret is a source offset (not the WYSIWYG source map). Editing still goes through edit mode's
+    // engine (MoveCaretSrc/EditChar/...), so these mirror s.st.focus/anchor for the plain-text display.
+    uint32_t srcCaret = 0, srcAnchor = 0;
+    bool srcCaretOn = false;
     int editModal = 0;             // modal depth (§10.10): no model swap inside a menu, a dialog or a print job
     uint32_t editSerial = 0;       // bumped by every model swap after an edit (edit.cpp)
     uint32_t reloads = 0, saves = 0;  // loads after start-up (Q_RELOADS), successful saves (Q_SAVES)
@@ -259,6 +269,16 @@ struct App {
     uint32_t cachedCount = 0;
     std::unordered_map<uint32_t, IDWriteTextLayout*> numLayouts;
     std::vector<float> hx;         // per block: horizontal scroll of a wide code block / table / diagram (DIP)
+    // Table column widths: session-only overrides, keyed by path + a structural key of the table (its column
+    // count + normalized header texts). They never touch g.src and are dropped when a new file is opened.
+    std::unordered_map<std::wstring, std::vector<float>> tableColW;
+    std::wstring tcolBlockKey;     // key of the table a drag began on
+    std::vector<float> tcolStartWidths;  // every column's width at the start of a drag (the frozen set)
+    int32_t dragTableBlock = -1;   // block whose column divider is being dragged
+    uint32_t dragTableCol = 0;     // column left of the divider
+    float dragTableStartX = 0, dragTableStartW = 0;
+    int32_t hoverTableBlock = -1;  // divider under the mouse (for the resize cursor / grip)
+    uint32_t hoverTableCol = 0;
     bool fitWide = false;          // nothing can be scrolled sideways here (printing, the Explorer pane): fit instead
 
     // ---- rendering
@@ -295,13 +315,16 @@ struct App {
     int curMatch = -1;
     int findHot = -1;               // hovered find-bar part (FindPart)
 
-    // ---- outline
+    // ---- outline / sidebar
     bool tocOpen = false;
     float tocScroll = 0;
-    int tocHover = -1;              // item index, -2 = the panel's close button
+    int tocHover = -1;              // item index, -2 = close button, -3 = files tab, -4 = outline tab
     bool tocBtnHot = false;
     std::vector<TocItem> toc;
     uint32_t tocSerial = UINT32_MAX;  // docSerial the items were built for
+    int sideTab = 0;                // 0 = outline, 1 = recent files
+    float sideFilesScroll = 0;
+    int sideFilesHover = -1;
 
     // ---- keyboard link focus / context menu target
     int focusLink = -1;
@@ -393,6 +416,8 @@ bool HScrollInfo(uint32_t i, float* visX, float* visW, float* contentW);
 float HScrollOf(uint32_t i);         // clamped offset
 void HScrollSet(uint32_t i, float x);
 int HScrollBlockAt(float x, float y, bool* onBar);  // wide block (or its scrollbar) under the point
+int TableDividerAt(float x, float y, uint32_t* col);  // table divider under the point (edit mode only, -1 = none)
+void TableWidthChanged();                      // a column width was changed: re-layout affected tables
 bool HScrollBarRect(uint32_t i, float* l, float* t, float* r, float* b, float* thumbL, float* thumbR);  // client DIP
 
 // positions & links
@@ -475,6 +500,8 @@ bool InputCall(void (*fn)(void*), void* arg);
 
 // ------------------------------------------------------------------------------------------------ toc.cpp
 bool TocAvailable();                 // the document has headings (while editing: whether it had them at entry)
+void SidebarToggle();                // Ctrl+\ : toggle the panel, opening the files tab when it was closed
+void SidebarSetTab(int tab);         // 0 = outline, 1 = recent files
 void TocFreeze(bool on);             // edit mode's entry and exit: the panel neither docks nor undocks meanwhile (§12.7)
 bool TocWideEnough();                // the window can keep the column beside the panel
 bool TocDocked();                    // open and the window is wide enough to keep the column beside it
@@ -666,6 +693,17 @@ void EditEndSession();
 // input in edit mode (§2.7, §2.8)
 bool EditKey(unsigned vk, bool ctrl, bool shift, bool alt);  // true = handled (never for Ctrl+Alt: AltGr text)
 void EditChar(wchar_t c);
+// source view (Ctrl+/): plain-text editing over the same document. The caret is a source offset; all writes go
+// through edit mode's engine (so autosave/undo/UTF-8 are shared). Returns true when source view handled the input.
+bool SourceKey(unsigned vk, bool ctrl, bool shift, bool alt);  // arrows by char/line, Home/End, Backspace/Delete, Ctrl+A
+void SourceChar(wchar_t c);                                    // type at the source caret
+void SourceSync();                                             // mirror srcCaret/srcAnchor from edit mode after a splice
+void SourceClick(float x, float y, bool extend);               // client DIP: place the source caret by row/column
+void SourceDrag(float x, float y);                             // extend the source selection while dragging
+bool SourceRect(float *outX, float *outY, float *outH);        // caret geometry in client DIP, for drawing
+void SourceRevealCaret();                                      // scroll the source view so the raw caret line is visible
+void SourceToggleReveal(bool toSource);                        // keep the caret's place when toggling Ctrl+/ views
+void SourceSelectAll();
 void EditMouseDown(float x, float y, WPARAM keys, int clickCount);  // a press on the document
 void EditMouseDrag(float x, float y);  // the button is down and the mouse moves: the selection follows
 bool EditContextPoint(float x, float y);  // right-click outside the selection moves the caret there first

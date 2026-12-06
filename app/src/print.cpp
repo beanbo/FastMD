@@ -53,7 +53,7 @@ void Restore(const ViewState& v) {
     g.tocOpen = v.tocOpen; g.findOpen = v.findOpen;
     g.hoverLink = v.hoverLink; g.hoverCode = v.hoverCode; g.hoverHeading = v.hoverHeading; g.hoverTask = v.hoverTask;
     g.focusLink = v.focusLink;
-    SetDarkPalette(v.dark);
+    SetTheme(g.cfg.theme);  // restore the user's palette (dark flag alone would lose Ele/Nor)
     Relayout();  // back to the window's width; the print generation's measure jobs are dropped
     // Relayout anchors the view on the block at the top of the *paper* layout, which means nothing here: put the
     // reading place back on the block the window was actually showing.

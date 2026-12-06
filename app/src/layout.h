@@ -4,7 +4,7 @@
 #include <d2d1.h>
 
 enum Role { R_BODY = 0, R_H1, R_H2, R_H3, R_H4, R_H5, R_H6, R_CODE, R_COUNT };
-enum FontSet : uint8_t { FONT_SEGOE = 0, FONT_SITKA = 1 };
+enum FontSet : uint8_t { FONT_SEGOE = 0, FONT_SITKA = 1, FONT_YAHEI = 2 };
 
 struct Metrics {  // product style (DIP), research/06 §8.2–8.3
     static constexpr float kTextMax = 680.f;   // text column (≈ 86–97 chars at 16 px, research/06 §8.3)
@@ -13,6 +13,8 @@ struct Metrics {  // product style (DIP), research/06 §8.2–8.3
     static constexpr float kCodePad = 16.f, kCellPadX = 13.f, kCellPadY = 6.f;
     static constexpr float kQuoteBar = 4.f;
 };
+
+struct App;  // app.h includes this header; the table-width helpers below need only its declaration here
 
 struct Typography {
     IDWriteFactory3* factory = nullptr;
@@ -61,6 +63,13 @@ struct BlockLayout {
 
 float BlockHeightEstimate(const Doc& d, const Typography& t, const Block& b, float width, bool* exact);
 BlockLayout* LayoutBlock(const Doc& d, const Typography& t, uint32_t index, float width);
+
+// Session-only table column widths (never written to the Markdown source). The key is the file path plus a
+// structural key of the table (column count + normalized header texts), so body edits survive a re-parse while a
+// changed header / column count starts from the natural widths again.
+std::wstring TableWidthFullKey(const App& a, const Doc& d, const Table& t);
+const std::vector<float>* TableWidthOverride(const App& a, const Doc& d, const Table& t);
+void TableWidthSet(App& a, const Doc& d, const Table& t, const std::vector<float>& w);
 int ImageSize(Doc& d, uint32_t imageIndex, int* w, int* h);  // reads PNG/JPEG/GIF/BMP header; thread-safe
 // Called by a measure thread for itself: it then reads no picture header that can block (a network drive, a cloud
 // file not on this disk), so an edit that waits for it waits one block at most (EDIT-MODE.md §5.1).

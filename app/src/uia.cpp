@@ -488,7 +488,8 @@ struct DocumentProvider final : IRawElementProviderSimple, IRawElementProviderFr
             return S_OK;
         case UIA_LocalizedControlTypePropertyId:
             value->vt = VT_BSTR;
-            value->bstrVal = Bstr(UiLanguage() == UL_RU ? L"документ" : L"document");
+            value->bstrVal = Bstr(UiLanguage() == UL_RU ? L"документ"
+                                 : UiLanguage() == UL_ZH ? L"文档" : L"document");
             return S_OK;
         }
         return S_OK;  // VT_EMPTY: the framework falls back to the window's own value
