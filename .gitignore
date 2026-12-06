@@ -65,4 +65,5 @@ CMakeCache.txt
 app/tests/out/
 
 # 根目录临时图标
-/fastMd.ico
+/fastMd.ico/FM.png 
+/FM2.png 
