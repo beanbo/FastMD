@@ -336,7 +336,7 @@ const Pair kStr[] = {
     {L"Нет недавних документов", L"No recent documents", L"没有最近文件"},
 };
 static_assert(std::size(kStr) == S_COUNT, "one entry per StrId");
-UiLang g_lang = UL_RU;
+std::atomic<UiLang> g_lang{UL_RU};  // document parsing can read the UI language on a worker
 }  // namespace
 
 void SetUiLanguage(UiLang l) { g_lang = l; }
@@ -349,7 +349,8 @@ UiLang SystemUiLanguage() {
 }
 const wchar_t* Tr(StrId id) {
     if (id >= S_COUNT) return L"";
-    if (g_lang == UL_RU) return kStr[id].ru;
-    if (g_lang == UL_ZH) return kStr[id].zh;
+    UiLang lang = UiLanguage();
+    if (lang == UL_RU) return kStr[id].ru;
+    if (lang == UL_ZH) return kStr[id].zh;
     return kStr[id].en;
 }

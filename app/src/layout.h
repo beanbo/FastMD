@@ -14,8 +14,6 @@ struct Metrics {  // product style (DIP), research/06 §8.2–8.3
     static constexpr float kQuoteBar = 4.f;
 };
 
-struct App;  // app.h includes this header; the table-width helpers below need only its declaration here
-
 struct Typography {
     IDWriteFactory3* factory = nullptr;
     IDWriteTextFormat* fmt[R_COUNT] = {};
@@ -62,14 +60,7 @@ struct BlockLayout {
 };
 
 float BlockHeightEstimate(const Doc& d, const Typography& t, const Block& b, float width, bool* exact);
-BlockLayout* LayoutBlock(const Doc& d, const Typography& t, uint32_t index, float width);
-
-// Session-only table column widths (never written to the Markdown source). The key is the file path plus a
-// structural key of the table (column count + normalized header texts), so body edits survive a re-parse while a
-// changed header / column count starts from the natural widths again.
-std::wstring TableWidthFullKey(const App& a, const Doc& d, const Table& t);
-const std::vector<float>* TableWidthOverride(const App& a, const Doc& d, const Table& t);
-void TableWidthSet(App& a, const Doc& d, const Table& t, const std::vector<float>& w);
+BlockLayout* LayoutBlock(const Doc& d, const Typography& t, uint32_t index, float width, bool fitPage = false);
 int ImageSize(Doc& d, uint32_t imageIndex, int* w, int* h);  // reads PNG/JPEG/GIF/BMP header; thread-safe
 // Called by a measure thread for itself: it then reads no picture header that can block (a network drive, a cloud
 // file not on this disk), so an edit that waits for it waits one block at most (EDIT-MODE.md §5.1).

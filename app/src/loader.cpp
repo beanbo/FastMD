@@ -208,9 +208,10 @@ static void ResetViewState() {
     g.hoverLink = g.hoverCode = g.hoverHBlock = g.dragHBlock = g.hbarFlash = -1;
     g.hotHBar = false;
     g.hx.clear();
-    g.tableColW.clear();  // column widths are session-only and belong to the file just left
+    g.sourcePending = g.sourceView = false;
+    g.sourceLines.clear();
+    g.sourceX = 0;
     g.tcolStartWidths.clear();
-    g.tcolBlockKey.clear();
     g.dragTableBlock = g.hoverTableBlock = -1;
     g.hoverTableCol = 0;
     g.focusLink = g.ctxLink = g.ctxImage = -1;

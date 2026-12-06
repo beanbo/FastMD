@@ -268,8 +268,7 @@ bool IsWordChar(wchar_t c) {
     return (t & (C1_ALPHA | C1_DIGIT)) || c == L'_';
 }
 
-bool WholeWordAt(size_t pos, size_t len) {
-    const std::wstring& t = g.doc.text;
+bool WholeWordAt(const std::wstring& t, size_t pos, size_t len) {
     return (pos == 0 || !IsWordChar(t[pos - 1])) && (pos + len >= t.size() || !IsWordChar(t[pos + len]));
 }
 
@@ -301,13 +300,14 @@ static uint32_t CurrentMatch() {
 static bool FindMatches(bool keepCurrent, uint32_t prev) {
     g.matches.clear();
     g.curMatch = -1;
-    if (g.findQuery.empty() || g.doc.text.empty()) return false;
-    const std::wstring* hay = &g.doc.text;
+    const std::wstring& text = g.sourceView ? g.src : g.doc.text;
+    if (g.findQuery.empty() || text.empty()) return false;
+    const std::wstring* hay = &text;
     std::wstring needle = g.findQuery;
     if (!g.cfg.findCase) {
-        if (g.lowerText.size() != g.doc.text.size()) {
-            g.lowerText = ToLower(g.doc.text);
-            if (g.lowerText.size() != g.doc.text.size()) g.lowerText = g.doc.text;  // mapping changed length: exact match
+        if (g.lowerText.size() != text.size()) {
+            g.lowerText = ToLower(text);
+            if (g.lowerText.size() != text.size()) g.lowerText = text;  // mapping changed length: exact match
         }
         hay = &g.lowerText;
         needle = ToLower(needle);
@@ -315,7 +315,7 @@ static bool FindMatches(bool keepCurrent, uint32_t prev) {
     }
     size_t pos = 0;
     while ((pos = hay->find(needle, pos)) != std::wstring::npos) {
-        if (g.cfg.findWord && !WholeWordAt(pos, needle.size())) { pos++; continue; }
+        if (g.cfg.findWord && !WholeWordAt(text, pos, needle.size())) { pos++; continue; }
         g.matches.push_back((uint32_t)pos);
         pos += needle.size();
         if (g.matches.size() >= 100000) break;
@@ -326,6 +326,7 @@ static bool FindMatches(bool keepCurrent, uint32_t prev) {
         g.curMatch = it == g.matches.end() ? 0 : (int)(it - g.matches.begin());
     } else {  // first match at or below the top of the viewport
         uint32_t top = g.doc.blocks.empty() ? 0 : g.doc.blocks[std::min<size_t>(FirstVisible(g.scrollY), g.doc.blocks.size() - 1)].textOff;
+        if (g.sourceView) top = SourceOffsetAt(DocLeft(), EditRevealTop());
         auto it = std::lower_bound(g.matches.begin(), g.matches.end(), top);
         g.curMatch = it == g.matches.end() ? 0 : (int)(it - g.matches.begin());
     }
@@ -352,7 +353,8 @@ void FindStep(int dir) {
     g.userMoved = true;  // the reader went to a match: a late reading-position restore must not jump away
     int n = (int)g.matches.size();
     g.curMatch = ((g.curMatch < 0 ? 0 : g.curMatch) + dir + n) % n;
-    RevealTextPos(g.matches[g.curMatch], false);
+    if (g.sourceView) SourceRevealPosition(g.matches[g.curMatch]);
+    else RevealTextPos(g.matches[g.curMatch], false);
     Invalidate();
 }
 

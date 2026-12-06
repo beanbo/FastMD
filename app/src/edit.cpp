@@ -441,6 +441,7 @@ void SyncPhantom() {
 
 // the caret's text position and everything view.cpp draws from, out of the session
 void Publish() {
+    if (g.sourceView) { g.srcCaret = s.st.focus; g.srcAnchor = s.st.anchor; }
     g.selFocus = s.focus.t;
     g.selAnchor = s.st.anchor == s.st.focus ? s.focus.t : s.anchor.t;
     g.caretBlock = s.focus.block;
@@ -475,7 +476,7 @@ void ResolveCaret(bool normalize) {
     TextPos f = TextOfSrc(g.doc, g.src, s.st.focus, s.dir, &trail);
     if (f.block < 0) f = TextPos{0, 0, -1};
     // (a pending format keeps the caret where the command left it: out of a span it is being taken off, §8.2)
-    if (normalize && !trail && s.st.burstBeg == UINT32_MAX && s.st.atom < 0 && !InPhantom() && !s.st.pendOn && !s.st.pendOff) {
+    if (normalize && !g.sourceView && !trail && s.st.burstBeg == UINT32_MAX && s.st.atom < 0 && !InPhantom() && !s.st.pendOn && !s.st.pendOff) {
         uint32_t k = SrcOfText(g.doc, g.src, f, MAP_CARET);
         if (k != UINT32_MAX && k <= n) {
             bool same = s.st.anchor == s.st.focus;
@@ -500,7 +501,7 @@ void ResolveCaret(bool normalize) {
 void SystemCaret() {
     if (!s.sysCaret || !g.editing) return;
     float x, y, h;
-    if (CaretPoint(g.selFocus, &x, &y, &h)) {
+    if (g.sourceView ? SourceRect(&x, &y, &h) : CaretPoint(g.selFocus, &x, &y, &h)) {
         float sc = Scale();
         SetCaretPos((int)std::lround(x * sc), (int)std::lround(y * sc));
     }
@@ -539,6 +540,7 @@ void RevealBand(float dy, float h) {
 }
 
 void RevealCaret() {
+    if (g.sourceView) { SourceRevealCaret(); return; }
     if (!g.editing || g.doc.blocks.empty()) return;
     float cx = 0, dy, h;
     int32_t ab = s.st.atom >= 0 ? AtomBlockOf(g.doc, s.st.atom) : -1;
@@ -860,6 +862,47 @@ bool HardBreakAt(const TextPos& p) {
 }
 }  // namespace
 
+// Carry a resized table through a reparse, including edits to its body or insertions before it.
+// In mapped documents the header's source line identifies the instance even when two tables look identical.
+static void CarryTableWidths(const Doc& old, Doc& next, BlockDiff diff, uint32_t at, uint32_t removed, uint32_t inserted) {
+    if (std::none_of(old.tables.begin(), old.tables.end(), [](const Table& t) { return !t.colWidths.empty(); })) return;
+    const bool mapped = old.hasMap && next.hasMap;
+    std::unordered_map<uint32_t, const Table*> byLine;
+    if (mapped) {
+        for (size_t i = 0; i < old.blocks.size(); i++) {
+            const Block& b = old.blocks[i];
+            if (b.kind != BK_TABLE || old.tables[b.aux].colWidths.empty()) continue;
+            uint32_t line = old.blockSrc[i].line;
+            if (at != UINT32_MAX && line >= at) {
+                if (line < at + removed) continue;
+                line = line - removed + inserted;
+            }
+            byLine.emplace(line, &old.tables[b.aux]);
+        }
+    }
+    for (size_t i = 0; i < next.blocks.size(); i++) {
+        const Block& b = next.blocks[i];
+        if (b.kind != BK_TABLE) continue;
+        const Table* from = nullptr;
+        if (mapped) {
+            auto it = byLine.find(next.blockSrc[i].line);
+            if (it != byLine.end()) from = it->second;
+        } else if (i < diff.p || i >= next.blocks.size() - diff.q) {
+            size_t o = i < diff.p ? i : old.blocks.size() - (next.blocks.size() - i);
+            if (old.blocks[o].kind == BK_TABLE) from = &old.tables[old.blocks[o].aux];
+        }
+        Table& to = next.tables[b.aux];
+        if (!from || from->colWidths.empty() || to.cols != from->cols) continue;
+        bool sameHeader = true;
+        for (uint32_t col = 0; col < to.cols && sameHeader; col++) {
+            const Cell& a = old.cells[from->cellOff + col];
+            const Cell& z = next.cells[to.cellOff + col];
+            sameHeader = old.text.compare(a.textOff, a.textLen, next.text, z.textOff, z.textLen) == 0;
+        }
+        if (sameHeader) to.colWidths = from->colWidths;
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ the swap (§5.5)
 // A new model from the whole source, put in place of the old one so that whatever did not change stays exactly as it
 // was: its layouts, heights, horizontal scroll and pictures, and the view does not move. at / oldLen / newLen: the
@@ -888,6 +931,7 @@ void EditReparse(uint32_t at, uint32_t oldLen, uint32_t newLen, Doc* keepOld) {
     // 5. the blocks that lay out the same before and after the change
     const uint32_t nOld = (uint32_t)g.doc.blocks.size(), nNew = (uint32_t)nd.blocks.size();
     BlockDiff df = DiffBlocks(g.doc, nd);
+    CarryTableWidths(g.doc, nd, df, at, oldLen, newLen);
     const uint32_t p = df.p, q = df.q;
     uint64_t t2 = Qpc();
 
@@ -898,7 +942,7 @@ void EditReparse(uint32_t at, uint32_t oldLen, uint32_t newLen, Doc* keepOld) {
     int mode = 0;
     float pTop = 0, off = 0;
     uint32_t anchorNew = 0;
-    if (nOld && g.Y.size() == nOld) {
+    if (!g.sourceView && nOld && g.Y.size() == nOld) {
         uint32_t a = std::min<uint32_t>(FirstVisible(g.scrollY + top), nOld - 1);
         if (a == p) {
             mode = 1;
@@ -928,6 +972,11 @@ void EditReparse(uint32_t at, uint32_t oldLen, uint32_t newLen, Doc* keepOld) {
             continue;
         }
         uint32_t o = pre ? i : i + nOld - nNew;
+        if (nd.blocks[i].kind == BK_TABLE &&
+            nd.tables[nd.blocks[i].aux].colWidths != g.doc.tables[g.doc.blocks[o].aux].colWidths) {
+            middle[i] = 1;
+            continue;
+        }
         if (o < g.cache.size() && g.cache[o]) {
             if (SameImageIndices(g.doc, o, nd, i)) cache[i] = g.cache[o];
             else delete g.cache[o];
@@ -944,6 +993,7 @@ void EditReparse(uint32_t at, uint32_t oldLen, uint32_t newLen, Doc* keepOld) {
     // 8. Install. The Doc object stays where it is, so a carried InlineImage (it points at g.doc) stays valid.
     Doc old = std::move(g.doc);
     g.doc = std::move(nd);
+    if (g.sourceView) SourceIndexLines();
     g.cache.swap(cache);
     g.H.swap(H);
     g.known.swap(known);
@@ -989,6 +1039,7 @@ void EditReparse(uint32_t at, uint32_t oldLen, uint32_t newLen, Doc* keepOld) {
     g.jobsPending = 0;
     g.docSerial++;
     g.editSerial++;
+    if (g.sourceView) g.lowerText.clear();
     if (!g.lowerText.empty()) {  // find's lower-case copy: the middle replaced, not rebuilt (R16)
         if (textSame && g.lowerText.size() == old.text.size()) {
             g.lowerText.replace(ts.oldBeg, ts.oldEnd - ts.oldBeg, ToLower(g.doc.text.substr(ts.newBeg, ts.newEnd - ts.newBeg)));
@@ -998,10 +1049,13 @@ void EditReparse(uint32_t at, uint32_t oldLen, uint32_t newLen, Doc* keepOld) {
         }
     }
     if (g.findOpen && !g.findQuery.empty()) {  // (texts that differ around the edit: the current match is kept by offset)
-        if (textSame) FindRefresh(ts.oldBeg, ts.oldEnd, ts.newEnd);
+        if (g.sourceView) FindRefresh(editBeg, oldEnd, newEnd);
+        else if (textSame) FindRefresh(ts.oldBeg, ts.oldEnd, ts.newEnd);
         else FindRefresh(UINT32_MAX, UINT32_MAX, UINT32_MAX);
     }
     g.hoverLink = g.hoverCode = g.hoverHBlock = g.dragHBlock = g.hbarFlash = g.hoverHeading = -1;
+    g.dragTableBlock = g.hoverTableBlock = -1;
+    g.tcolStartWidths.clear();
     g.hoverTask = g.downTask = g.focusLink = g.ctxLink = g.ctxImage = g.tocHover = -1;
     g.restoreBlock = -1;
     g.userMoved = true;
@@ -3468,7 +3522,11 @@ void EditExit(bool silent) {
     rp.cell = s.focus.cell;
     uint32_t lo = 0, hi = 0;
     if (RangeOfPos(s.focus, &lo, &hi)) rp.off = s.focus.t - lo;
+    if (g.sourceView) g.lowerText.clear();
     g.editing = false;
+    g.sourceView = g.sourcePending = false;
+    g.sourceLines.clear();
+    g.sourceX = 0;
     s.st.atom = -1;
     s.st.burstBeg = UINT32_MAX;
     s.st.phantom = Phantom{};  // a phantom lives only in edit mode (§6.7)
@@ -3523,7 +3581,10 @@ void EditOnFullDoc() {
         return;
     }
     s.entryPending = false;
-    if (GetTickCount() - s.entryAskedAt <= 2000) EditEnter(s.entryHow, s.entryX, s.entryY);
+    if (g.sourcePending) {
+        g.sourcePending = false;
+        SourceToggle();
+    } else if (GetTickCount() - s.entryAskedAt <= 2000) EditEnter(s.entryHow, s.entryX, s.entryY);
 }
 
 void EditSlideStep() {
@@ -4582,6 +4643,7 @@ bool EditCommand(UINT id, UINT arg) {
         if (id == CMD_SAVE_AS && EditDirty()) { SaveAs(); return true; }
         return id >= CMD_EDIT_TOGGLE && id <= CMD_STRIP_CLOSE;  // edit mode's commands do nothing in reading mode
     }
+    if (g.sourceView && SourceCommand(id)) return true;
     // A popup's own commands keep it; any other closes it first, keeping what it holds (§11: an undo too) - a command
     // may change the source around the object, and the popup's binding would point beside it. A theme or a zoom only
     // draws the page anew: a source popup stays (a popover closes by itself, §2.4)
@@ -5030,355 +5092,171 @@ bool EditQuery(UINT q, LPARAM lp, LRESULT* out) {
     return false;
 }
 
-// -------------------------------------------------------------------------------------- source view (Ctrl+/) editing
-// The source caret is a plain offset into g.src. All writes still go through edit mode's engine so autosave, undo,
-// the journal and UTF-8 encoding stay in one place. These helpers translate between the two coordinate systems.
+// The raw view uses source offsets for navigation and the same splice, undo and save path as rendered edits.
 namespace {
-uint32_t SrcCaret() { return std::min<uint32_t>(s.st.focus, (uint32_t)g.src.size()); }
-uint32_t SrcAnchor() { return std::min<uint32_t>(s.st.anchor, (uint32_t)g.src.size()); }
-// Move both source map and the mirrored plain-text caret/anchor.
-void SrcPlace(uint32_t focus, uint32_t anchor, bool reveal = true) {
-    uint32_t n = (uint32_t)g.src.size();
-    focus = std::min(focus, n);
-    anchor = std::min(anchor, n);
+uint32_t SourceStep(uint32_t pos, int dir) {
+    uint32_t next = GraphemeLite(g.src, pos, dir, nullptr);
+    if (SpliceSplits(g.src, next, 0)) next = dir < 0 ? next - 1 : next + 1;
+    return next;
+}
+
+uint32_t SourceWord(uint32_t pos, int dir) {
+    if (dir < 0) {
+        while (pos && iswspace(g.src[pos - 1])) pos = SourceStep(pos, dir);
+        while (pos && !iswspace(g.src[pos - 1])) pos = SourceStep(pos, dir);
+    } else {
+        while (pos < g.src.size() && !iswspace(g.src[pos])) pos = SourceStep(pos, dir);
+        while (pos < g.src.size() && iswspace(g.src[pos])) pos = SourceStep(pos, dir);
+    }
+    return pos;
+}
+
+void SourcePlace(uint32_t focus, uint32_t anchor) {
+    s.st = EditState{};
     s.st.focus = focus;
     s.st.anchor = anchor;
-    s.st.atom = -1;
-    s.st.pendOn = s.st.pendOff = 0;
-    s.st.phantom.in = 0;
-    s.dir = 1;
-    ResolveCaret(false);
-    g.srcCaret = std::min<uint32_t>(s.st.focus, n);
-    g.srcAnchor = std::min<uint32_t>(s.st.anchor, n);
-    g.srcCaretOn = true;
+    s.pendingHigh = 0;
+    s.undo.BreakCoalescing();
     g.caretOn = true;
-    UpdateCaretVisible();
-    CaretRestart();
-    if (reveal) RevealCaret();
-    Invalidate();
-}
-uint32_t SrcLineStartOf(uint32_t s) { return SrcLineStart(s); }
-uint32_t SrcLineEndOf(uint32_t s) { return SrcLineEnd(s); }
-}  // namespace
-
-void SourceSync() {
-    if (!g.editing) return;
-    uint32_t n = (uint32_t)g.src.size();
-    g.srcCaret = std::min<uint32_t>(s.st.focus, n);
-    g.srcAnchor = std::min<uint32_t>(s.st.anchor, n);
-    g.srcCaretOn = g.caretOn;
-}
-
-void SourceSelectAll() {
-    if (!g.editing) return;
-    SrcPlace((uint32_t)g.src.size(), 0, false);
-}
-
-// RAW source edit path (Ctrl+/ view). The WYSIWYG engine's OpType/OpDelete interpret the caret in rendered-text
-// coordinates and rewrite Markdown delimiters; a raw source view must splice the exact characters instead. This does
-// the splice through EditSplice (so journal/autosave/dirty stay in one place) and supplies the undo step itself.
-// `removed`/`inserted` are UTF-16 slices of g.src; the caret ends up at at+inserted.size().
-namespace {
-bool SourceSplice(uint32_t at, std::wstring_view removed, std::wstring_view inserted, EditKind kind) {
-    if (!g.editing) return false;
-    if (at > g.src.size() || removed.size() > g.src.size() - at) return false;
-    if (g.src.compare(at, removed.size(), removed.data(), removed.size()) != 0) return false;
-    const uint32_t removedLen = (uint32_t)removed.size();
-    const uint32_t insertedLen = (uint32_t)inserted.size();
-    EditState before = s.st;
-    if (!EditSplice(at, removedLen, std::wstring(inserted))) return false;
-    // The caret is a plain source offset after the edit. Reparse carries the rendered picture over where it can.
-    s.st.focus = s.st.anchor = at + insertedLen;
-    s.st.wantX = -1;
-    s.st.lineAff = 0;
-    s.st.atom = -1;
-    s.st.burstBeg = UINT32_MAX;
-    s.st.pendOn = s.st.pendOff = 0;
-    s.st.phantom.in = 0;
-    s.dir = 1;
-    const std::vector<std::pair<uint32_t, uint32_t>> savedRaw = s.raw;
-    const std::vector<uint32_t> savedMasks = s.masks;
-    const std::vector<Splice> sps{Splice{at, std::wstring(removed), std::wstring(inserted)}};
-    for (uint32_t& m : s.masks) m = MapThrough(sps, m, false);
-    for (auto& k : s.raw) k = {MapThrough(sps, k.first, false), MapThrough(sps, k.second, true)};
-    EditReparse(at, removedLen, insertedLen);
-    // EditReparse calls ResolveCaret(true), which normalizes a raw source offset to a rendered-text caret
-    // (e.g. a blank line before a task item snaps into the item's text). A raw edit must keep the exact
-    // source offset; restore it and re-resolve the TextPos without normalizing.
-    const uint32_t rawCaret = at + insertedLen;
-    s.st.focus = s.st.anchor = rawCaret;
-    s.st.wantX = -1;
-    s.st.lineAff = 0;
-    s.st.burstBeg = UINT32_MAX;
-    s.st.atom = -1;
-    s.st.pendOn = s.st.pendOff = 0;
-    s.st.phantom.in = 0;
     ResolveCaret(false);
-    EditStep step;
-    step.splices = sps;
-    step.before = before;
-    step.after = s.st;
-    step.kind = kind;
-    s.undo.Push(std::move(step), GetTickCount64());
-    s.undo.BreakCoalescing();  // raw edits are discrete; never merge them with WYSIWYG typing
-    s.raw = savedRaw;
-    s.masks = savedMasks;
-    SourceSync();
-    g.srcCaretOn = true;
-    UpdateCaretVisible();
     CaretRestart();
-    RevealCaret();
-    AfterChange();
-    RawLifetime();
+    SourceRevealCaret();
+    UiaLater(false);
     Invalidate();
-    return true;
+}
+
+void SourceReplace(uint32_t lo, uint32_t hi, std::wstring text, EditKind kind) {
+    if (g.editModal || (lo == hi && text.empty())) return;
+    EditResult r;
+    r.after.focus = r.after.anchor = lo + (uint32_t)text.size();
+    r.kind = kind;
+    r.splices.push_back({lo, g.src.substr(lo, hi - lo), std::move(text)});
+    Apply(std::move(r));
+}
+
+void SourceInsert(std::wstring text, EditKind kind) {
+    SourceReplace(std::min(s.st.focus, s.st.anchor), std::max(s.st.focus, s.st.anchor), std::move(text), kind);
 }
 }  // namespace
+
+void SourceToggle() {
+    if (g.editModal || g.path.empty()) return;
+    if (g.sourcePending) {
+        g.sourcePending = false;
+        s.entryPending = false;
+        return;
+    }
+    if (!g.editing && !EditEnter(ENTER_CARET)) {
+        g.sourcePending = g.fullPending && s.entryPending;
+        return;
+    }
+    EditSync();
+    PopupClose(1);
+    PopoverClose();
+    s.undo.BreakCoalescing();
+    s.pendingHigh = 0;
+    g.sourceX = 0;
+    g.lowerText.clear();
+    g.sourceView = !g.sourceView;
+    if (g.sourceView) {
+        SourceIndexLines();
+        SourcePlace(s.st.focus, s.st.anchor);
+    } else {
+        g.sourceLines.clear();
+        g.scrollY = g.targetY = std::clamp(g.scrollY, 0.f, MaxScroll());
+        ResolveCaret(true);
+        RevealCaret();
+    }
+    if (g.findOpen) FindRefresh(UINT32_MAX, 0, 0);
+    ForceFullRedraw();
+    Invalidate();
+}
 
 void SourceChar(wchar_t c) {
-    if (!g.editing) return;
-    if (c < 0x20 || c == 0x7F) return;  // control chars come through SourceKey
-    // UTF-16 surrogate pairs: buffer the high half as EditChar does, so the raw splice writes one full code point.
-    uint32_t at = std::min<uint32_t>(s.st.focus, (uint32_t)g.src.size());
-    uint32_t an = std::min<uint32_t>(s.st.anchor, (uint32_t)g.src.size());
-    uint32_t lo = std::min(at, an), hi = std::max(at, an);
-    std::wstring text;
+    if (c < 0x20 || c == 0x7F) return;
     if (c >= 0xD800 && c <= 0xDBFF) { s.pendingHigh = c; return; }
-    if (c >= 0xDC00 && c <= 0xDFFF && s.pendingHigh) { text = {s.pendingHigh, c}; s.pendingHigh = 0; }
-    else { s.pendingHigh = 0; text = std::wstring(1, c); }
-    SourceSplice(lo, g.src.substr(lo, hi - lo), text, EK_TYPE);
+    std::wstring text;
+    if (c >= 0xDC00 && c <= 0xDFFF && s.pendingHigh) text.push_back(s.pendingHigh);
+    s.pendingHigh = 0;
+    text.push_back(c);
+    SourceInsert(std::move(text), EK_TYPE);
+}
+
+bool SourceCommand(UINT id) {
+    const uint32_t lo = std::min(s.st.anchor, s.st.focus), hi = std::max(s.st.anchor, s.st.focus);
+    switch (id) {
+    case CMD_SELECT_ALL: SourcePlace((uint32_t)g.src.size(), 0); return true;
+    case CMD_COPY: case CMD_COPY_MD: case CMD_CUT:
+        if (hi > lo && CopyToClipboard(g.src.substr(lo, hi - lo)) && id == CMD_CUT)
+            SourceReplace(lo, hi, {}, EK_CUT);
+        return true;
+    case CMD_PASTE: {
+        std::wstring text = ClipboardText();
+        if (!text.empty()) SourceInsert(std::move(text), EK_PASTE);
+        return true;
+    }
+    }
+    return false;
 }
 
 bool SourceKey(unsigned vk, bool ctrl, bool shift, bool alt) {
-    if (!g.editing) return false;
-    if (ctrl && alt) return false;
-    uint32_t n = (uint32_t)g.src.size();
-    uint32_t c = SrcCaret(), a = SrcAnchor();
-
-    if (ctrl && !alt) {
+    if (alt || g.editModal) return false;
+    const uint32_t c = s.st.focus, a = s.st.anchor, n = (uint32_t)g.src.size();
+    uint32_t lo = std::min(c, a), hi = std::max(c, a), dest = c;
+    const size_t row = SourceRow(c);
+    if (ctrl) {
         switch (vk) {
-        case 'A': SourceSelectAll(); return true;
-        case VK_HOME: SrcPlace(0, shift ? a : 0); return true;
-        case VK_END:  SrcPlace(n, shift ? a : n); return true;
-        case VK_LEFT: {  // word left
-            uint32_t p = c;
-            while (p > 0 && iswspace(g.src[p - 1])) p--;
-            while (p > 0 && !iswspace(g.src[p - 1])) p--;
-            SrcPlace(p, shift ? a : p); return true;
-        }
-        case VK_RIGHT: {  // word right
-            uint32_t p = c;
-            while (p < n && iswspace(g.src[p])) p++;
-            while (p < n && !iswspace(g.src[p])) p++;
-            SrcPlace(p, shift ? a : p); return true;
-        }
+        case 'A': return SourceCommand(CMD_SELECT_ALL);
+        case 'C': return SourceCommand(CMD_COPY);
+        case 'X': return SourceCommand(CMD_CUT);
+        case 'V': return SourceCommand(CMD_PASTE);
         }
     }
-    if (alt) return false;
-
     switch (vk) {
-    case VK_LEFT:
-        if (c > 0) SrcPlace(c - 1, shift ? a : c - 1);
-        return true;
-    case VK_RIGHT:
-        if (c < n) SrcPlace(c + 1, shift ? a : c + 1);
-        return true;
-    case VK_HOME: {
-        uint32_t p = SrcLineStartOf(c);
-        SrcPlace(p, shift ? a : p); return true;
+    case VK_LEFT: case VK_RIGHT: {
+        int dir = vk == VK_LEFT ? -1 : 1;
+        if (!shift && lo != hi) dest = dir < 0 ? lo : hi;
+        else dest = ctrl ? SourceWord(c, dir) : SourceStep(c, dir);
+        break;
     }
-    case VK_END: {
-        uint32_t p = SrcLineEndOf(c);
-        SrcPlace(p, shift ? a : p); return true;
+    case VK_HOME: dest = ctrl ? 0 : g.sourceLines[row]; break;
+    case VK_END: dest = ctrl ? n : SourceLineEnd(row); break;
+    case VK_UP: case VK_DOWN: case VK_PRIOR: case VK_NEXT: {
+        float x, y, h;
+        if (!SourceRect(&x, &y, &h)) return true;
+        const float col = s.st.wantX < 0 ? x + g.sourceX - DocLeft() : s.st.wantX;
+        int lines = vk == VK_NEXT || vk == VK_PRIOR ? std::max(1, (int)((ViewH() - EditRevealTop()) / h)) : 1;
+        if (vk == VK_UP || vk == VK_PRIOR) lines = -lines;
+        dest = SourceOffsetAt(col + DocLeft() - g.sourceX, y + (lines + 0.5f) * h);
+        SourcePlace(dest, shift ? a : dest);
+        s.st.wantX = col;
+        return true;
     }
-    case VK_UP: case VK_DOWN: {
-        // Move to the same column on the previous/next line, clamped to that line's length.
-        uint32_t ls = SrcLineStartOf(c), le = SrcLineEndOf(c);
-        uint32_t col = c - ls;
-        if (vk == VK_UP) {
-            if (ls == 0) return true;
-            uint32_t prevEnd = ls - 1;  // the '\n' (or '\r') before this line
-            uint32_t prevStart = SrcLineStartOf(prevEnd);
-            uint32_t p = prevStart + std::min(col, prevEnd - prevStart);
-            SrcPlace(p, shift ? a : p);
-        } else {
-            if (le >= n) return true;
-            uint32_t nextStart = le + 1;  // past '\n'
-            if (nextStart < n && g.src[nextStart - 1] == L'\r' && g.src[nextStart] == L'\n') nextStart++;
-            uint32_t nextEnd = SrcLineEndOf(nextStart);
-            uint32_t p = nextStart + std::min(col, nextEnd - nextStart);
-            SrcPlace(p, shift ? a : p);
+    case VK_BACK: case VK_DELETE: {
+        if (lo == hi) {
+            if (vk == VK_BACK) lo = ctrl ? SourceWord(c, -1) : SourceStep(c, -1);
+            else hi = ctrl ? SourceWord(c, 1) : SourceStep(c, 1);
         }
+        SourceReplace(lo, hi, {}, vk == VK_BACK ? EK_DEL_BACK : EK_DEL_FWD);
         return true;
     }
-    case VK_PRIOR: case VK_NEXT: {  // page up/down: ~25 lines
-        float lh = g.typo.lineH[R_CODE];
-        int lines = std::max(1, (int)(ViewH() / std::max(1.f, lh)));
-        uint32_t dir = vk == VK_PRIOR ? (uint32_t)-1 : 1;
-        // walk line starts
-        uint32_t p = c;
-        for (int i = 0; i < lines; i++) {
-            if (dir == 1) {
-                uint32_t le = SrcLineEndOf(p);
-                if (le >= n) break;
-                p = le + 1;
-                if (p < n && g.src[p - 1] == L'\r' && g.src[p] == L'\n') p++;
-            } else {
-                uint32_t ls = SrcLineStartOf(p);
-                if (ls == 0) { p = 0; break; }
-                p = ls - 1;
-                if (p > 0 && g.src[p - 1] == L'\n' && p - 1 < n && g.src[p - 2] == L'\r') p--;
-            }
-        }
-        SrcPlace(p, shift ? a : p); return true;
+    case VK_RETURN: SourceInsert(LineEol(g.src, lo, g.eol.c_str()), EK_TYPE); return true;
+    case VK_TAB: SourceInsert(L"\t", EK_TYPE); return true;
+    default: return false;
     }
-    case VK_BACK: {
-        if (c == a) {  // collapsed: remove the whole grapheme before the caret
-            if (c == 0) return true;
-            uint32_t from = GraphemeLite(g.src, c, -1, nullptr);
-            SourceSplice(from, g.src.substr(from, c - from), L"", EK_DEL_BACK);
-        } else {  // selection: remove exactly the selected raw characters
-            uint32_t lo = std::min(c, a), hi = std::max(c, a);
-            SourceSplice(lo, g.src.substr(lo, hi - lo), L"", EK_DEL_BACK);
-        }
-        return true;
-    }
-    case VK_DELETE: {
-        if (c == a) {
-            if (c >= n) return true;
-            uint32_t to = GraphemeLite(g.src, c, 1, nullptr);
-            SourceSplice(c, g.src.substr(c, to - c), L"", EK_DEL_FWD);
-        } else {
-            uint32_t lo = std::min(c, a), hi = std::max(c, a);
-            SourceSplice(lo, g.src.substr(lo, hi - lo), L"", EK_DEL_FWD);
-        }
-        return true;
-    }
-    case VK_RETURN: {
-        // Match the native WYSIWYG Enter: editcore.cpp Split() writes E + Strip(pre) + E + pre,
-        // i.e. a BLANK LINE. A single EOL is only a CommonMark soft break and renders as a space,
-        // which is why "newline in source, no newline in md" happened. Two EOLs give md a real break.
-        std::wstring nl = g.eol.empty() ? L"\n" : g.eol;
-        std::wstring eols = nl + nl;
-        uint32_t lo = std::min(c, a), hi = std::max(c, a);
-        SourceSplice(lo, g.src.substr(lo, hi - lo), eols, EK_TYPE);
-        return true;
-    }
-    case VK_TAB: {
-        uint32_t lo = std::min(c, a), hi = std::max(c, a);
-        SourceSplice(lo, g.src.substr(lo, hi - lo), L"\t", EK_TYPE);
-        return true;
-    }
-    case VK_ESCAPE:
-        return false;  // let the reader close find/outline/window
-    }
-    if (vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU) return true;
-    return false;  // Ctrl+F, Ctrl+O etc. stay global
-}
-
-// DrawSourceView splits on '\n' only, so caret geometry must use the same rule. SrcLineEnd() also stops at '\r',
-// and a CRLF file with p = e + 1 lands on the '\n' - one extra row, which puts the caret a line below the text.
-static uint32_t SrcViewLineEnd(uint32_t p) {
-    uint32_t e = p;
-    while (e < g.src.size() && g.src[e] != L'\n') e++;
-    return e;
-}
-static uint32_t SrcViewNextLine(uint32_t p) {
-    uint32_t e = SrcViewLineEnd(p);
-    return e < g.src.size() ? e + 1 : (uint32_t)g.src.size();
-}
-
-// Convert a client-DIP point to a source offset using the same monospace layout DrawSourceView uses.
-static uint32_t SrcOffsetAt(float x, float y) {
-    float vh = ViewH();
-    float left = DocLeft() + Metrics::kPadX;
-    float lh = g.typo.lineH[R_CODE];
-    float top = Metrics::kPadTop - g.scrollY;
-    if (y < top) return 0;
-    int row = (int)std::floor((y - top) / std::max(1.f, lh));
-    if (row < 0) row = 0;
-    // walk to the row's source start
-    uint32_t pos = 0;
-    for (int r = 0; r < row && pos < g.src.size(); r++) pos = SrcViewNextLine(pos);
-    uint32_t ls = pos, le = SrcViewLineEnd(pos);
-    std::wstring line = g.src.substr(ls, le - ls);
-    float maxW = DocW() - 2 * Metrics::kPadX;
-    IDWriteTextLayout* L = nullptr;
-    if (SUCCEEDED(g.dwf->CreateTextLayout(line.data(), (UINT32)line.size(), g.typo.fmt[R_CODE], maxW, 1e6f, &L)) && L) {
-        DWRITE_HIT_TEST_METRICS hm{};
-        BOOL trailing = FALSE, inside = FALSE;
-        float lx = std::max(0.f, x - left);
-        L->HitTestPoint(lx, std::max(0.f, lh * 0.5f), &trailing, &inside, &hm);
-        uint32_t off = std::min(hm.textPosition + (trailing ? 1u : 0u), (UINT32)line.size());
-        L->Release();
-        return ls + off;
-    }
-    return ls;
-}
-
-void SourceClick(float x, float y, bool extend) {
-    if (!g.editing) return;
-    uint32_t p = SrcOffsetAt(x, y);
-    SrcPlace(p, extend ? SrcAnchor() : p);
-}
-
-void SourceDrag(float x, float y) {
-    if (!g.editing) return;
-    uint32_t p = SrcOffsetAt(x, y);
-    g.srcCaret = p;
-    s.st.focus = p;
-    ResolveCaret(false);
-    SourceSync();  // mirror the raw anchor too: the source view draws the highlight from g.srcAnchor/g.srcCaret
-    Publish();
-    Invalidate();
-}
-
-bool SourceRect(float* outX, float* outY, float* outH) {
-    if (!g.editing || !g.srcCaretOn) return false;
-    uint32_t c = SrcCaret();
-    uint32_t ls = SrcLineStartOf(c), le = SrcViewLineEnd(ls);
-    int row = 0;
-    for (uint32_t p = 0; p < ls;) { p = SrcViewNextLine(p); row++; }
-    float lh = g.typo.lineH[R_CODE];
-    float left = DocLeft() + Metrics::kPadX;
-    float y = Metrics::kPadTop + row * lh - g.scrollY;
-    std::wstring line = g.src.substr(ls, le - ls);
-    float x = left;
-    float maxW = DocW() - 2 * Metrics::kPadX;
-    IDWriteTextLayout* L = nullptr;
-    if (SUCCEEDED(g.dwf->CreateTextLayout(line.data(), (UINT32)line.size(), g.typo.fmt[R_CODE], maxW, 1e6f, &L)) && L) {
-        std::vector<DWRITE_HIT_TEST_METRICS> hm(line.size() + 1);
-        UINT32 got = 0;
-        UINT32 col = (UINT32)(c - ls);
-        if (col <= line.size()) {
-            L->HitTestTextRange(col, 0, 0, 0, hm.data(), (UINT32)hm.size(), &got);
-            if (got) x = left + hm[0].left;
-        }
-        L->Release();
-    }
-    *outX = x; *outY = y; *outH = lh;
+    SourcePlace(dest, shift ? a : dest);
     return true;
 }
 
-// Scroll the source view so the caret's raw line is visible. Same line coordinates SourceRect() draws with, but the
-// absolute document Y (no scrollY subtraction) so RevealBand() can decide the offset - mirrors RevealCaret() for md.
-void SourceRevealCaret() {
-    if (!g.editing || !g.srcCaretOn) return;
-    uint32_t c = SrcCaret();
-    uint32_t ls = SrcLineStartOf(c);
-    int row = 0;
-    for (uint32_t p = 0; p < ls;) { p = SrcViewNextLine(p); row++; }
-    float lh = g.typo.lineH[R_CODE];
-    float dy = Metrics::kPadTop + row * lh;  // absolute doc Y, before scroll
-    RevealBand(dy, lh);
+void SourceClick(float x, float y, bool extend) {
+    uint32_t pos = SourceOffsetAt(x, y);
+    SourcePlace(pos, extend ? s.st.anchor : pos);
 }
 
-// Keep the caret visible across a Ctrl+/ view toggle: source uses raw lines, md uses rendered blocks.
-void SourceToggleReveal(bool toSource) {
-    if (!g.editing) return;
-    if (toSource) SourceRevealCaret();
-    else RevealCaret();  // anonymous-namespace function: the md block caret
+void SourceDrag(float x, float y) {
+    SourceClick(x, y, true);
 }
+
 
 // Back to the compiler's own inlining for the templates instantiated at the end of the file: the whole program shares
 // them (see the end of editcore.cpp).

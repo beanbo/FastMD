@@ -11,7 +11,7 @@ const size_t kMaxRecent = 10;
 int g_minLevel = 1;
 int g_lastCur = -2;
 
-bool Visible() { return g.tocOpen && (!g.path.empty() || g.sideTab == 1); }
+bool Visible() { return g.tocOpen && (g.sideTab == 1 || TocAvailable()); }
 
 void CloseRect(float* l, float* t, float* r, float* b) {
     *l = kPanelW - 8.f - 28.f;
@@ -108,21 +108,6 @@ void DrawFiles() {
     g.canvas->PopClip();
 }
 
-void OpenRecent(size_t k) {
-    if (k >= g.recentAll.size()) return;
-    std::wstring path = g.recentAll[k].path;
-    DWORD a = GetFileAttributesW(path.c_str());
-    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY)) {
-        ShowToast(Tr(S_FILE_NOT_FOUND) + FileNameOf(path), 2500);
-        PositionsRemove(path);
-        g.recentAll.erase(g.recentAll.begin() + (std::ptrdiff_t)k);
-        HomeRebuild();
-        Invalidate();
-        return;
-    }
-    if (!TocDocked()) TocSetOpen(false);
-    OpenDocument(path, false, 0, true);
-}
 }  // namespace
 
 static int g_frozen = -1;  // while editing: whether the document had headings at entry (-1 = not frozen)
@@ -190,19 +175,22 @@ void TocSync() {
 }
 
 void SidebarSetTab(int tab) {
-    if (tab != 0 && tab != 1) return;
+    if ((tab == 0 && !TocAvailable()) || (tab != 0 && tab != 1)) return;
+    bool docked = TocDocked();
     if (g.sideTab != tab) ForceFullRedraw();
     g.sideTab = tab;
     g.tocScroll = 0.f;
     g.sideFilesScroll = 0.f;
     g.tocHover = -1;
-    if (tab == 1) PositionsLoad(g.recentAll);  // pick up files opened in other windows
+    if (tab == 1 && g.tocOpen) { PositionsLoad(g.recentAll); HomeRebuild(); }
+    if (docked != TocDocked()) Relayout();
     Invalidate();
 }
 
 void SidebarToggle() {
-    if (!g.tocOpen) SidebarSetTab(1);  // Ctrl+\ opens the files tab, like ColaMD's file panel
-    TocSetOpen(!g.tocOpen);
+    bool open = !Visible();
+    if (open) SidebarSetTab(1);
+    TocSetOpen(open);
 }
 
 void TocSetOpen(bool open) {
@@ -213,7 +201,7 @@ void TocSetOpen(bool open) {
     g.tocHover = -1;
     g.tocBtnHot = false;
     if (open) {
-        if (g.sideTab == 1) PositionsLoad(g.recentAll);
+        if (g.sideTab == 1) { PositionsLoad(g.recentAll); HomeRebuild(); }
         else TocSync();
     }
     UpdateColumns();
@@ -343,7 +331,7 @@ void TocClick(int item) {
     if (item == -2) { TocSetOpen(false); return; }
     if (item == -3 || item == -4) { SidebarSetTab(item == -3 ? 1 : 0); return; }
     if (g.sideTab == 1) {
-        if (item >= 0) OpenRecent((size_t)item);
+        if (item >= 0) OpenRecentFile((size_t)item);
         return;
     }
     TocSync();

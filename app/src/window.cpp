@@ -514,11 +514,7 @@ static void ScrollTest() {  // steady-state cost of a scrolling frame, logged to
     PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
 }
 
-// The language hotkey of Windows' settings (Ctrl+Shift or Alt+Shift) reaches a thread only through TSF, and
-// ImmDisableIME(0) keeps TSF out of this thread: the hotkey did nothing over the page, and edit mode typed on in the
-// same layout (Win+Space, the shell's own switcher, did work). A thread manager of our own brings the hotkey back
-// even under ImmDisableIME (measured: ≈5 ms). It starts from a timer after the first frame, so start-up still pays
-// nothing. No document is ever given to it: IME composition stays in the EDITs of the input thread (find, popups).
+// Activate the keyboard-layout hotkey after first paint, including in the optional --no-ime reading mode.
 static bool g_tsf = false;  // Q_TSF
 static void StartTextServices() {
     ITfThreadMgr* tm = nullptr;
@@ -538,7 +534,7 @@ static void AfterFirstFrame() {
     // and the shell call goes on with state that has just been freed. So this thread takes an apartment before any
     // worker starts and never releases it; after the first frame, so start-up pays nothing.
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (g.cfg.noIme) SetTimer(g.hwnd, TIMER_TSF, USER_TIMER_MINIMUM, nullptr);  // (fires after the icons' paint)
+    SetTimer(g.hwnd, TIMER_TSF, USER_TIMER_MINIMUM, nullptr);  // (fires after the icons' paint)
     StartBackgroundWork();
     DragAcceptFiles(g.hwnd, TRUE);
     if (!g.path.empty()) SHAddToRecentDocs(SHARD_PATHW, g.path.c_str());
@@ -578,10 +574,10 @@ static void Frame() {  // animation frame outside WM_PAINT, paced by DWM
 }
 
 // ------------------------------------------------------------------------------------------------ mouse
-static bool InScrollbar(float x) { return !g.path.empty() && g.docH > ViewH() + 1 && x >= ViewW() - 14; }
+static bool InScrollbar(float x) { return !g.path.empty() && DisplayDocHeight() > ViewH() + 1 && x >= ViewW() - 14; }
 static float ThumbTop(float* th) {  // the track starts under edit mode's bar and a strip
     float top = ScrollTrackTop(), trackH = ViewH() - 2 - top;
-    *th = std::max(32.f, trackH * ViewH() / g.docH);
+    *th = std::max(32.f, trackH * ViewH() / DisplayDocHeight());
     return top + (trackH - *th) * (MaxScroll() > 0 ? g.scrollY / MaxScroll() : 0);
 }
 
@@ -639,8 +635,7 @@ static void OnMouseMove(int mx, int my) {
                 // The right border of the last column is the only handle that may widen the whole table.
                 w[g.dragTableCol] = std::clamp(wanted, 24.f, 6000.f);
             }
-            TableWidthSet(g, g.doc, g.doc.tables[g.doc.blocks[b].aux], w);
-            TableWidthChanged();
+            TableWidthChanged((uint32_t)b, std::move(w));
             g.hoverTableBlock = b;
             g.hoverTableCol = g.dragTableCol;
         }
@@ -715,13 +710,14 @@ static void OnMouseMove(int mx, int my) {
     int home = g.path.empty() ? HomeItemAt(x, y) : -1;
     bool hot = !overlay && InScrollbar(x);
     bool onHBar = false, onBtn = false;
-    int hblock = (overlay || hot) ? -1 : HScrollBlockAt(x, y, &onHBar);
-    int link = (overlay || hot) ? -1 : LinkAt(x, y);
-    int code = (overlay || hot) ? -1 : CodeBlockAt(x, y, &onBtn);
-    int task = (overlay || hot) ? -1 : TaskAt(x, y);
+    const bool page = !g.sourceView && !overlay && !hot;
+    int hblock = !page ? -1 : HScrollBlockAt(x, y, &onHBar);
+    int link = !page ? -1 : LinkAt(x, y);
+    int code = !page ? -1 : CodeBlockAt(x, y, &onBtn);
+    int task = !page ? -1 : TaskAt(x, y);
     bool onAnchor = false;
-    int heading = (overlay || hot || link >= 0 || task >= 0) ? -1 : HeadingAt(x, y, &onAnchor);
-    bool onSummary = !overlay && !hot && link < 0 && SummaryAt(x, y) >= 0;
+    int heading = (!page || link >= 0 || task >= 0) ? -1 : HeadingAt(x, y, &onAnchor);
+    bool onSummary = page && link < 0 && SummaryAt(x, y) >= 0;
     int tcolBlock = -1;
     uint32_t tcolCol = 0;
     if (g.editing && !g.sourceView && !overlay && !hot && !onHBar && link < 0 && code < 0 && task < 0 &&
@@ -762,7 +758,7 @@ static void OnMouseMove(int mx, int my) {
     else if (fpart == FP_FIELD) cur = IDC_IBEAM;
     else if (tcolBlock >= 0 || g.dragTableBlock >= 0) cur = IDC_SIZEWE;
     else if (g.editing && !overlay && !hot && !onHBar) {  // the whole document column takes text; objects are clicked
-        cur = x >= DocLeft() && ImageAt(x, y) < 0 ? IDC_IBEAM : IDC_ARROW;
+        cur = x >= DocLeft() && (g.sourceView || ImageAt(x, y) < 0) ? IDC_IBEAM : IDC_ARROW;
     } else if (!overlay && !hot && !onHBar && !g.path.empty()) {
         uint32_t pos;
         bool inside = false;
@@ -799,6 +795,14 @@ static void OnLButtonDown(int mx, int my, WPARAM keys) {
     SetCapture(g.hwnd);
     if (FindInputFocused()) SetFocus(g.hwnd);  // the document takes the keyboard back (Ctrl+C copies its selection)
     if (g.focusLink >= 0) { g.focusLink = -1; Invalidate(); }
+    if (InScrollbar(x)) {
+        float th, tt = ThumbTop(&th);
+        if (y >= tt && y < tt + th) { g.draggingThumb = true; g.dragGrab = y - tt; }
+        else UserScrollTo(g.targetY + (y < tt ? -1 : 1) * (ViewH() - 48), true);
+        g.userMoved = true;
+        Invalidate();
+        return;
+    }
     // Source view: place the plain-text caret by row/column and start a selection drag.
     if (g.sourceView && g.editing) {
         SourceClick(x, y, (keys & MK_SHIFT) != 0);
@@ -822,21 +826,12 @@ static void OnLButtonDown(int mx, int my, WPARAM keys) {
                 g.tcolStartWidths.clear();
             } else {
                 g.dragTableStartW = g.tcolStartWidths[tcol];
-                g.tcolBlockKey = TableWidthFullKey(g, g.doc, t);
                 g.selecting = false;
                 g.downOnLink = false;
                 Invalidate();
                 return;
             }
         }
-    }
-    if (InScrollbar(x)) {
-        float th, tt = ThumbTop(&th);
-        if (y >= tt && y < tt + th) { g.draggingThumb = true; g.dragGrab = y - tt; }
-        else UserScrollTo(g.targetY + (y < tt ? -1 : 1) * (ViewH() - 48), true);
-        g.userMoved = true;
-        Invalidate();
-        return;
     }
     bool onHBar = false;
     int hb = HScrollBlockAt(x, y, &onHBar);
@@ -924,11 +919,12 @@ static void OnLButtonDown(int mx, int my, WPARAM keys) {
 }
 
 static void OnLButtonUp(int mx, int my) {
-    ReleaseCapture();
+    bool resizedTable = g.dragTableBlock >= 0;
+    ReleaseCapture();  // WM_CAPTURECHANGED finishes a table drag, including a capture lost to another window
     KillTimer(g.hwnd, TIMER_AUTOSCROLL);
+    if (resizedTable) return;
     if (g.draggingThumb) { g.draggingThumb = false; Invalidate(); return; }
     if (g.dragHBlock >= 0) { g.dragHBlock = -1; Invalidate(); return; }
-    if (g.dragTableBlock >= 0) { g.dragTableBlock = -1; g.tcolStartWidths.clear(); Invalidate(); return; }
     if (g.downTask >= 0) {  // pressed on a task box: released on the same box ticks it, anywhere else lets it be
         int task = g.downTask;
         g.downTask = -1;
@@ -1055,31 +1051,9 @@ static bool OnKeyDown(WPARAM vk, bool ctrl, bool shift, bool alt) {
         SidebarToggle();
         return true;
     }
-    // Source view has a plain-text caret: route navigation/editing keys to it before WYSIWYG edit mode.
-    if (g.sourceView && g.editing && SourceKey((unsigned)vk, ctrl, shift, alt)) return true;
-    if (g.editing && EditKey((unsigned)vk, ctrl, shift, alt)) return true;  // edit mode first (EDIT-MODE.md §12.5)
-    if (ctrl && !shift && !alt && vk == VK_OEM_2) {  // Ctrl+/ : toggle source view
-        g.sourceView = !g.sourceView;
-        // Keep the caret's place across the toggle instead of jumping to the top: reveal it in the
-        // destination view's own coordinates (source = raw lines, md = rendered blocks).
-        g.offscreenValid = false;
-        // Source view edits the raw text through edit mode's engine, so enter edit mode on the way in.
-        // If the full parse is still pending, EditEnter defers: retry on a timer until it is ready.
-        if (g.sourceView && !g.editing && !g.path.empty()) {
-            EditEnter(ENTER_CARET);
-            if (!g.editing) SetTimer(g.hwnd, TIMER_SOURCE_ENTER, 60, nullptr);
-        }
-        if (g.sourceView && g.editing) {
-            SourceSync();
-            g.srcCaretOn = true;
-        } else {
-            g.srcCaretOn = false;
-        }
-        SourceToggleReveal(g.sourceView);  // keep the caret's place in the destination view
-        ForceFullRedraw();
-        Invalidate();
-        return true;
-    }
+    if (ctrl && !shift && !alt && vk == VK_OEM_2) { SourceToggle(); return true; }
+    if (g.sourceView && SourceKey((unsigned)vk, ctrl, shift, alt)) return true;
+    if (g.editing && EditKey((unsigned)vk, ctrl, shift, alt)) return true;
     if (!g.editing && shift && !alt && KeySelect((unsigned)vk, ctrl, shift)) return true;  // Shift+arrows select (3.3)
     if (!ctrl && !alt) {
         switch (vk) {
@@ -1121,7 +1095,7 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
     switch (q) {
     case Q_SCROLLY: return std::lround(g.scrollY);
     case Q_TARGETY: return std::lround(g.targetY);
-    case Q_DOCH: return std::lround(g.docH);
+    case Q_DOCH: return std::lround(DisplayDocHeight());
     case Q_TOC_OPEN: return g.tocOpen;
     case Q_TOC_DOCKED: return TocDocked();
     case Q_TOC_COUNT: TocSync(); return (LRESULT)g.toc.size();
@@ -1158,6 +1132,7 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
         return b < 0 ? -1 : (LRESULT)MAKELONG(b, c);
     }
     case Q_COLUMN: return g.cfg.column;
+    case Q_FONT_SET: return g.typo.fontSet;
     case Q_FONT_SIZE: return g.cfg.fontSize;
     case Q_WRAP: return g.cfg.wrapCode;
     case Q_LANG: return UiLanguage();
@@ -1247,11 +1222,9 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
     return 0;
 }
 
-// IME: the document is a self-drawn window, so without this the candidate list sits at the client origin. Put it at
-// the edit caret (CaretPoint is in client DIP; the IME wants client pixels). EditChar does the UTF-16 -> document
-// conversion, including surrogate pairs, so the result string only needs to be handed to it one WCHAR at a time.
+// Keep Windows' composition and candidate UI beside the caret of the active view.
 static void PositionImeWindow(HWND hwnd) {
-    if (!g.editing) return;
+    if (!g.editing || g.cfg.noIme) return;
     float x, y, h;
     if (g.sourceView) {
         if (!SourceRect(&x, &y, &h)) return;  // raw view: put the candidate list at the source caret
@@ -1264,6 +1237,11 @@ static void PositionImeWindow(HWND hwnd) {
     cf.ptCurrentPos.x = (int)std::lround(x * sc);
     cf.ptCurrentPos.y = (int)std::lround((y + h) * sc);
     ImmSetCompositionWindow(himc, &cf);
+    CANDIDATEFORM candidate{};
+    candidate.dwStyle = CFS_EXCLUDE;
+    candidate.ptCurrentPos = cf.ptCurrentPos;
+    candidate.rcArea = {cf.ptCurrentPos.x, (LONG)std::floor(y * sc), cf.ptCurrentPos.x + 2, cf.ptCurrentPos.y};
+    ImmSetCandidateWindow(himc, &candidate);
     ImmReleaseContext(hwnd, himc);
 }
 
@@ -1336,35 +1314,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSCHAR:
         if (g.findOpen && (towlower((wint_t)wp) == L'c' || towlower((wint_t)wp) == L'w')) return 0;  // no menu beep
         break;
-    case WM_IME_SETCONTEXT:
-        // Let DefWindowProcW create/show the composition window. Never dissociate the context here: that would kill
-        // IME for the whole document window.
-        break;
-    case WM_IME_STARTCOMPOSITION:
+    case WM_IME_STARTCOMPOSITION: case WM_IME_COMPOSITION:
         PositionImeWindow(hwnd);
-        break;  // DefWindowProcW shows the candidate list at the position just set
-    case WM_IME_COMPOSITION: {
-        PositionImeWindow(hwnd);
-        if (g.editing && (lp & GCS_RESULTSTR)) {
-            HIMC himc = ImmGetContext(hwnd);
-            if (himc) {
-                LONG bytes = ImmGetCompositionStringW(himc, GCS_RESULTSTR, nullptr, 0);
-                if (bytes > 0) {
-                    std::wstring s((size_t)bytes / sizeof(wchar_t), L'\0');
-                    ImmGetCompositionStringW(himc, GCS_RESULTSTR, s.data(), (DWORD)bytes);
-                    // In the raw source view the composed text must go through the same literal path as WM_CHAR;
-                    // EditChar would apply WYSIWYG Markdown transforms to it.
-                    for (wchar_t c : s) {
-                        if (g.sourceView) SourceChar(c);
-                        else EditChar(c);
-                    }
-                }
-                ImmReleaseContext(hwnd, himc);
-            }
-            return 0;  // consumed: DefWindowProcW must not also send the same text as WM_CHAR
-        }
-        break;  // composition updates: DefWindowProcW keeps the candidate list in sync
-    }
+        break;  // the default IME window owns preedit, candidates, cancellation and result delivery
+    case WM_IME_CHAR:  // one committed UTF-16 code unit from the default IME window
     case WM_CHAR:  // typing goes to the document whenever it has the keyboard, even with the find bar open (§12.5)
         if (g.path.empty()) HomeChar((wchar_t)wp);
         else if (FindInputFocused()) FindTypeChar((wchar_t)wp);
@@ -1398,6 +1351,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (!g.ready || g.firstFrame) return 0;
         OnMouseMove(GET_X(lp), GET_Y(lp));
         return 0;
+    case WM_CAPTURECHANGED:
+        if (g.dragTableBlock >= 0) {
+            g.dragTableBlock = -1;
+            g.tcolStartWidths.clear();
+            MeasureUnknown();
+            Invalidate();
+        }
+        break;
     case WM_MOUSELEAVE:
         // A posted WM_MOUSEMOVE is followed at once by a leave (the real cursor is elsewhere): under the test hooks
         // the hover stays until the next move, so a test can look at a hovered button and its tooltip.
@@ -1451,13 +1412,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         else if (wp == TIMER_UPDATE) UpdateCheckAsync();  // hourly: asks GitHub only once a day has passed
         else if (wp == TIMER_TSF) { KillTimer(hwnd, TIMER_TSF); StartTextServices(); }
-        else if (wp == TIMER_SOURCE_ENTER) {
-            // The full parse was still running when Ctrl+/ asked for edit mode. Retry until it enters.
-            if (!g.editing && g.fullPending) break;
-            KillTimer(hwnd, TIMER_SOURCE_ENTER);
-            if (g.sourceView && !g.editing) EditEnter(ENTER_CARET);
-            if (g.sourceView && g.editing) { SourceSync(); g.srcCaretOn = true; SourceRevealCaret(); ForceFullRedraw(); Invalidate(); }
-        }
         else if (wp >= TIMER_CARET && wp <= TIMER_EDIT_UI) EditTimer(wp);
         else if (wp == TIMER_AUTOSCROLL && g.selecting) {
             POINT p;

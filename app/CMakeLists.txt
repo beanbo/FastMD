@@ -68,9 +68,10 @@ foreach(lib fastmd_edit fastmd_cold)
         $<$<CONFIG:Release>:/O1 /Oi /GL /Gy /DNDEBUG> ${FASTMD_SEC_C})
     target_sources(FastMD PRIVATE $<TARGET_OBJECTS:${lib}>)
 endforeach()
-# the version resource is generated from version.h, and the resource compiler's dependencies are not scanned:
-# without this a version bump left the old number inside the exe
-set_source_files_properties(res/fastmd.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_BINARY_DIR}/generated/version.h)
+# The resource compiler does not scan dependencies on the version header and icon.
+set(FASTMD_ICON ${CMAKE_CURRENT_SOURCE_DIR}/res/fastmd.ico)
+set_source_files_properties(res/fastmd.rc PROPERTIES OBJECT_DEPENDS
+    "${CMAKE_BINARY_DIR}/generated/version.h;${FASTMD_ICON}")
 
 # Everything not needed for the first frame is delay-loaded: dwrite is mapped on the doc thread (in parallel with
 # window creation); COM/WIC/shell/dialogs only when used after the first frame.
@@ -154,12 +155,11 @@ if(FASTMD_SETUP)
     set(PAYLOAD_RATEX ${CMAKE_SOURCE_DIR}/third_party/ratex/LICENSE-ratex.txt)
     set(PAYLOAD_KATEX ${CMAKE_SOURCE_DIR}/third_party/ratex/OFL-katex-fonts.txt)
     set(PAYLOAD_MERMAID_LICENSE ${CMAKE_SOURCE_DIR}/third_party/ratex/LICENSE-mermaid-rs-renderer.txt)
-    set(FASTMD_ICON ${CMAKE_SOURCE_DIR}/res/fastmd.ico)
     set(SETUP_RC ${CMAKE_BINARY_DIR}/generated/setup_payload.rc)
     configure_file(setup/setup_payload.rc.in ${SETUP_RC} @ONLY)
     # the resource script embeds files the other targets write, so it must be recompiled when they change
     set_source_files_properties(${SETUP_RC} PROPERTIES OBJECT_DEPENDS
-        "${PAYLOAD_EXE};${PAYLOAD_SVG};${PAYLOAD_TEX};${PAYLOAD_MERMAID};${PAYLOAD_PREVIEW};${CMAKE_BINARY_DIR}/generated/version.h")
+        "${PAYLOAD_EXE};${PAYLOAD_SVG};${PAYLOAD_TEX};${PAYLOAD_MERMAID};${PAYLOAD_PREVIEW};${CMAKE_BINARY_DIR}/generated/version.h;${FASTMD_ICON}")
     add_executable(FastMD_Setup WIN32 setup/setup.cpp ${SETUP_RC})
     set_target_properties(FastMD_Setup PROPERTIES OUTPUT_NAME "FastMD-Setup")
     target_include_directories(FastMD_Setup PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_SOURCE_DIR}/setup)

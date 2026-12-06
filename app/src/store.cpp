@@ -220,7 +220,7 @@ void LoadConfig(Config& c, std::wstring* findQuery) {
     c.column = (uint8_t)std::min<DWORD>(GetDword(k, L"Column", COL_NORMAL), COL_FULL);
     c.wrapCode = GetDword(k, L"WrapCode", 0) != 0;
     c.tocOpen = GetDword(k, L"Outline", 0) != 0;
-    c.font = (uint8_t)std::min<DWORD>(GetDword(k, L"Font", FONT_SEGOE), FONT_SITKA);
+    c.font = (uint8_t)std::min<DWORD>(GetDword(k, L"Font", FONT_SEGOE), FONT_YAHEI);
     c.fontSize = (int)std::clamp(GetDword(k, L"FontSize", 16), 12ul, 24ul);
     c.smoothScroll = GetDword(k, L"SmoothScroll", 1) != 0;
     c.language = (uint8_t)std::min<DWORD>(GetDword(k, L"Language", LANG_AUTO), LANG_ZH);
