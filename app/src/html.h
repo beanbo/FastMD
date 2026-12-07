@@ -30,3 +30,6 @@ size_t ParseHtmlTag(const wchar_t* s, size_t n, HtmlTag& out);
 // HTML entities and numeric references → text (&amp; &#169; &#x2014; …).
 void AppendHtmlText(std::wstring& out, const wchar_t* s, size_t n);
 void AppendEntity(std::wstring& out, const wchar_t* s, size_t n);  // one entity, including '&' and ';'
+
+// CF_HTML clipboard payload → Markdown source (htmlpaste.cpp). Empty when the payload has no usable text.
+std::wstring HtmlClipboardToMarkdown(const char* data, size_t size);

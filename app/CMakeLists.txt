@@ -50,7 +50,7 @@ set_source_files_properties(third_party/md4c/md4c.c PROPERTIES COMPILE_OPTIONS "
 # are compiled on their own with /O1 (the rest of the program keeps /O2) and linked into the exe with everything else.
 # The screen-reader provider joins them: it runs only while a screen reader asks, one call at a time.
 add_library(fastmd_edit OBJECT src/editcore.cpp src/editops.cpp src/editfile.cpp src/edit.cpp src/editbar.cpp src/editpop.cpp
-    src/uia.cpp)
+    src/uia.cpp src/htmlpaste.cpp)
 # The cold half of reading mode goes the same way (Phase 3a): the updater, the settings window, the shell's dialogs,
 # links and clipboard, printing and its canvas, the crash handler, dragging out and copying run on a click or after the
 # first frame - never on the way to it, never while scrolling (the gear is one icon a frame); so do the downloads, the
