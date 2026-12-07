@@ -253,6 +253,10 @@ void OpenDocument(const std::wstring& path, bool pushHistory, float scrollY, boo
     JoinWorkers();
     ResetViewState();
     g.path = p;
+    // A real file on disk: the normal save chain (Apply → AfterChange → ArmAutosave / Flush) applies again.
+    // Ctrl+N's virtual path is replaced here, so its "no disk yet" flag must go with it - otherwise source-mode
+    // edits would be denied autosave and reported as unsaved on the way back to the Markdown view.
+    g.untitled = false;
     LoadSource(false);
     g.docSerial++;
     g.scrollY = g.targetY = scrollY;
