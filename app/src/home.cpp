@@ -39,14 +39,23 @@ static float HintWidth(const std::wstring& s, float* outH) {
 // Two left-aligned hint rows. Column 1 starts at the recent-file list's left edge (left + 14), the same x as
 // the list item names; column 2 uses one shared x so both rows' right-hand shortcuts line up. The gap is derived
 // from the current font (L"汉" x 3), never a hardcoded pixel value. `top` is the first row's top; the second sits
-// 0.7 line-heights below.
-void DrawHints(float left, float top) {
+// 0.7 line-heights below. `boxLeft`/`colW` are the search box's edges: the panel behind the hints is exactly as
+// wide and uses the selected recent file's colour (P_CURRENT), so the four shortcuts read as one band.
+void DrawHints(float boxLeft, float colW, float top) {
     const std::wstring l1 = Tr(S_EMPTY_HINT), r1 = Tr(S_EMPTY_HINT_NEW);
     const std::wstring l2 = Tr(S_EMPTY_HINT_SRC), r2 = Tr(S_EMPTY_HINT_SIDE);
     float lineH = 16.f, hanW = 0.f, probeH = 0.f;
     hanW = HintWidth(L"\u6c49", &probeH);  // 汉
     if (probeH > 0.f) lineH = probeH;
     float gap = hanW * 3.0f;
+
+    // Same pill style as beanbo's edit-mode toasts (DrawPill in view.cpp): an 8px rounded outline with a
+    // P_OVERLAY_BG fill, not a solid band. Still spans the search box's full width.
+    const float pad = 8.f;
+    const float bottom = top + lineH * 2.5f + pad;
+    g.canvas->FillRoundRect(boxLeft, top - pad, boxLeft + colW, bottom, 8.f, P_OVERLAY_BG);
+    g.canvas->StrokeRoundRect(boxLeft, top - pad, boxLeft + colW, bottom, 8.f, 1.f, P_OVERLAY_BORDER);
+    float left = boxLeft + 14.f;
 
     float w1l = HintWidth(l1, nullptr), w2l = HintWidth(l2, nullptr);
     // One shared x for the second column: the widest left run + the 3-Han gap. Both "Ctrl+N" and "Ctrl+\"
@@ -55,17 +64,17 @@ void DrawHints(float left, float top) {
     auto row = [&](const std::wstring& lt, const std::wstring& rt, float y) {
         if (IDWriteTextLayout* a = UiLayout(lt, 100000.f)) {
             a->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            g.canvas->Text(a, left, y, P_MUTED);
+            g.canvas->Text(a, left, y, P_OVERLAY_TEXT);
             a->Release();
         }
         if (IDWriteTextLayout* b = UiLayout(rt, 100000.f)) {
             b->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            g.canvas->Text(b, col2, y, P_MUTED);
+            g.canvas->Text(b, col2, y, P_OVERLAY_TEXT);
             b->Release();
         }
     };
     row(l1, r1, top);
-    row(l2, r2, top + lineH * 1.7f);  // 0.7 line-height of white space between rows
+    row(l2, r2, top + lineH * 1.5f);  // 0.5 line-height of white space between rows
 }
 
 void DrawEmpty() {
@@ -73,7 +82,7 @@ void DrawEmpty() {
     Centered(UiLayout(Tr(S_EMPTY_TITLE), ViewW(), g.typo.fmt[R_H2]), cy - 40.f, P_TEXT);
     float left, titleY, filterY, listTop, colW;
     Geometry(&left, &titleY, &filterY, &listTop, &colW);
-    DrawHints(left + 14.f, cy + 4.f);
+    DrawHints(left, colW, cy + 4.f);
 }
 
 IDWriteTextLayout* Trimmed(const std::wstring& s, float maxW, IDWriteTextFormat* fmt) {
@@ -158,7 +167,7 @@ void DrawHome() {
             dl->Release();
         }
     }
-    DrawHints(left + 14.f, y + 14.f);
+    DrawHints(left, colW, y + 14.f);
 }
 
 int HomeItemAt(float x, float y) {
