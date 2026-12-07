@@ -4,7 +4,7 @@
 
 Format: [version] — date — what changed. Plans are in [docs/PLAN.md](docs/PLAN.en.md).
 
-## [1.4.1] — 07.12.2026
+## [1.4.1] — 08.12.2026
 
 - **New documents.** Ctrl+N opens a draft. Ctrl+S chooses its filename, and the welcome screen offers journaled drafts after an interruption. Switching from a draft to a file preserves normal autosave and navigation.
 - **HTML paste.** The rendered editor converts browser selections to Markdown, including links, multi-paragraph quotes and fenced code. Short selections save as editable text.

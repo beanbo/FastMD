@@ -2,7 +2,7 @@
 
 English · [Русский](README.ru.md)
 
-**A native Markdown reader and editor for Windows.** FastMD 1.4.0 displayed a 53 KB document in **49.4 ms** on the reference PC, measured from process launch to the first rendered frame. [Startup measurements](bench/results/guard-v1.4.0.json)
+**A native Markdown reader and editor for Windows.** FastMD 1.4.1 displayed a 53 KB document in **62.2 ms** on the reference PC, measured from process launch to the first rendered frame. [Startup measurements](bench/results/guard-v1.4.1.json)
 
 *C++20, Win32, DirectWrite, md4c. The interface supports English, Russian and Simplified Chinese.*
 
