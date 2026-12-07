@@ -2,7 +2,7 @@
 
 English · [Русский](README.ru.md)
 
-**A lightning-fast Markdown reader for Windows.** About 65 ms pass between launching it and a rendered document on screen. An untuned empty Win32 window takes longer than that to open.
+**A native Markdown reader and editor for Windows.** FastMD 1.4.0 displayed a 53 KB document in **49.4 ms** on the reference PC, measured from process launch to the first rendered frame. [Startup measurements](bench/results/guard-v1.4.0.json)
 
 *C++20, Win32, DirectWrite, md4c. The interface supports English, Russian and Simplified Chinese.*
 
@@ -13,7 +13,7 @@ English · [Русский](README.ru.md)
 **[Download the latest stable release](https://github.com/beanbo/FastMD/releases/latest)**
 
 1. [FastMD-Setup.exe](https://github.com/beanbo/FastMD/releases/latest/download/FastMD-Setup.exe) — a per-user install, no administrator rights: a Start menu shortcut, the `.md` association, a preview pane in Explorer. Uninstalls through Settings → Apps.
-2. Or [ZIP (win-x64)](https://github.com/beanbo/FastMD/releases/latest) — unpack it anywhere and run `FastMD.exe`; to make `.md` files open on a double click, pick "Open .md files with FastMD…" from the context menu and confirm the choice in Settings.
+2. Or [FastMD-1.4.0-win-x64.zip](https://github.com/beanbo/FastMD/releases/download/v1.4.0/FastMD-1.4.0-win-x64.zip) — unpack it anywhere and run `FastMD.exe`; to make `.md` files open on a double click, pick "Open .md files with FastMD…" from the context menu and confirm the choice in Settings.
 
 [What’s new in 1.4.0](docs/RELEASE-1.4.0.md#english)
 
