@@ -3354,7 +3354,7 @@ EditResult OpPaste(const EditCtx& c, const EditState& st, std::wstring_view text
 
 // ------------------------------------------------------------------------------------------------ phantoms (§6.7)
 int32_t PhantomBlock(const Doc& d, const std::wstring& src, const Phantom& ph) {
-    if (ph.kind == PH_NONE || !d.hasMap) return -1;
+    if (ph.kind == PH_NONE || !d.hasMap || ph.anchorSrc > src.size() || SpliceSplits(src, ph.anchorSrc, 0)) return -1;
     return TextOfSrc(d, src, ph.anchorSrc, ph.kind == PH_BEFORE ? 1 : -1, nullptr).block;
 }
 

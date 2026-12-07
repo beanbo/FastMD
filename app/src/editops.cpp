@@ -1580,6 +1580,9 @@ EditResult OpInsertHr(const EditCtx& c, const EditState& st) { return InsertBloc
 // Rows above / below, columns left / right of the caret's, the row or the column deleted, the column aligned, the
 // table deleted - on the rows' pipes (tableSrc). The caret stays in its cell, or the nearest one.
 EditResult OpTable(const EditCtx& c, const EditState& st, int op) {
+    // The empty paragraph beside a table can share a source offset with its last cell.
+    // Only a caret inside the table can change its rows or columns.
+    if (InPh(st) || st.atom >= 0) return Refuse(st, "context");
     const Doc& d = c.doc;
     const std::wstring& src = c.src;
     uint16_t tr = 0;
@@ -1679,7 +1682,8 @@ EditResult OpTable(const EditCtx& c, const EditState& st, int op) {
         del.kind = EK_STRUCT;
         uint32_t s = SrcOfText(d, src, BlockEdge(d, P, true), MAP_CARET);
         if (s != UINT32_MAX) del.after.focus = del.after.anchor = s;
-        return del;
+        if (PhantomBlock(d, src, st.phantom) == f.block) del.after.phantom = Phantom{};
+        return Carry(std::move(del));
     }
     default: return Refuse(st, "context");
     }
@@ -1700,7 +1704,7 @@ EditResult OpTable(const EditCtx& c, const EditState& st, int op) {
         uint32_t s = SrcOfText(d, src, TextPos{end ? cl.textOff + cl.textLen : cl.textOff, f.block, to}, MAP_CARET);
         if (s != UINT32_MAX) res.after.focus = res.after.anchor = MapThrough(res.splices, s, !end);
     }
-    return res;
+    return Carry(std::move(res));
 }
 
 // ------------------------------------------------------------------------------------------------ links (§8.3)

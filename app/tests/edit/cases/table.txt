@@ -2,6 +2,13 @@ Typing in tables (docs/EDIT-MODE.md §7.10): a pipe is escaped, a cell a short r
 Enter, Tab and Shift+Tab in cells are in enter.txt and tab.txt. Format as in enter.txt; `click(t,b,c)` puts the caret at
 text position t of block b, cell c (an empty or missing cell has no source offset of its own).
 
+=== table_command_outside_last_cell (a new paragraph after the table is outside it)
+src: | H |\n|---|\n| cell‸ |\n
+do: C-Enter; Table.Del
+want: | H |\n|---|\n| cell |‸\n
+phantom: after 0 in
+state: refused=context
+
 === table_pipe_escaped (§7.10: a typed | is written \|)
 src: | a‸ | b |\n|---|---|\n
 do: type "|"
