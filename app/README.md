@@ -33,10 +33,10 @@ FastMD.exe file.md
 - **The `.md` association.** Pick the "Open .md files with FastMD…" context menu item, or run `FastMD.exe --register`. The program registers itself in HKCU, no administrator rights are needed, and Settings → Default apps → FastMD opens. Windows does not let a program assign itself, so the confirmation is yours to give. To undo the registration: `FastMD.exe --unregister`. Once registered, recent documents also appear in the taskbar Jump List.
 - **Reading position.** The place is remembered for the last 200 documents. A document opened again glides back to it. If the file has changed, the place is found by the nearest heading.
 - **Settings** (the gear icon at the top right, Ctrl+, or the context menu) apply at once and reach the other open windows:
-  - theme, text font (Segoe UI, or the Sitka book font with optical sizes), text size;
+  - theme, text font (Segoe UI, Sitka or Microsoft YaHei) and size,
   - column width, line wrapping in code, smooth scrolling;
   - the editor for Ctrl+E (VS Code, Cursor, Void, Notepad++, Sublime Text and Notepad are found automatically, or point it at your own exe);
-  - interface language (Russian or English);
+  - English, Russian or Simplified Chinese interface,
   - autosave of edits (on by default; see [Edit mode](#edit-mode)).
 
   Settings and the window position live in `HKCU\Software\FastMD`, reading positions and the recent list in `%LOCALAPPDATA%\FastMD\positions.bin`.
@@ -56,6 +56,7 @@ FastMD.exe file.md
 | Print / PDF | Ctrl+P — the system print dialog; Ctrl+Shift+P — save a PDF |
 | Copy a code block | the button in the block's top right corner (it appears on hover) |
 | Search | Ctrl+F; Enter / F3 — next, Shift+Enter / Shift+F3 — previous; Alt+C — case sensitive, Alt+W — whole word; Esc — close |
+| Recent files | Ctrl+\ opens the sidebar, including on documents without headings |
 | Table of contents | Ctrl+Shift+O or the button at the top left |
 | Links from the keyboard | Tab / Shift+Tab — next and previous, Enter — open |
 | A heading's address | hover over a heading: a link icon appears to its left, and a click copies `file.md#anchor` |
@@ -78,6 +79,8 @@ The page keeps its look: the caret moves over the rendered text, and every chang
 
 | Action | Keys |
 |---|---|
+| Markdown source | Ctrl+/ switches between rendered editing and literal source editing. Enter uses the file’s line ending. Both views share undo and saving. |
+| Table column widths | Drag a divider in the rendered editor. Widths belong to that table for the current session. |
 | Enter / leave | F2, a double click on the text (the caret lands there), the pencil icon, "Edit here" in the menu / Esc, F2, the ✕ at the right end of the toolbar. Esc first closes what is open: a source editor, a popover, the search, the outline, a selected object |
 | Move | arrows; Ctrl+← / → by word; Ctrl+↑ / ↓ by block; Home / End, Ctrl+Home / End; PgUp / PgDn. With Shift they select; Ctrl+A selects everything; a double click selects a word, a triple click a paragraph or a cell |
 | Type | letters go in at the caret. Markdown at the start of a line becomes formatting: `# `, `- `, `1. `, `> `; ```` ``` ```` + Enter opens a code block, `$$` + Enter a formula block, `---` + Enter a rule |
@@ -124,7 +127,7 @@ The page keeps its look: the caret moves over the rendered text, and every chang
 - Animated GIFs are shown as their first frame.
 - There is no print preview window of our own.
 - A `sequenceDiagram` with activation (`A->>+B`) is not drawn yet — its source is shown instead.
-- Edit mode: CJK input methods, the emoji panel and dictation work only in the source editors of objects (the document window runs without IME, for its startup speed); the Explorer preview pane and thumbnails only show.
+- The document accepts IME input by default. Use `--no-ime` to skip IME initialization in the document window. The Explorer preview pane and thumbnails are read-only.
 
 The detailed plan of every remaining step is in [../docs/PLAN.md](../docs/PLAN.md), the history of changes in [../CHANGELOG.md](../CHANGELOG.md).
 

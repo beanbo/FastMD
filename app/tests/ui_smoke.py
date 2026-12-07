@@ -69,6 +69,7 @@ Q.update({"EDITING": 42, "EDIT_DIRTY": 43, "EDIT_CARET_SRC": 44, "EDIT_ANCHOR_SR
           "RELAYOUT_ALL": 64, "FRAME_STATS": 65, "RENDERS": 66, "EDIT_STATS": 67, "EDIT_CARET_VISIBLE": 68,
           "EDIT_CARET_PHASE": 69, "EDIT_POPUP_STATE": 70, "EDIT_ATOM": 71, "EDIT_STRIP": 72, "EDIT_RAW": 73,
           "EDIT_BUBBLE": 74, "EDIT_COLLAPSE": 75, "TSF": 76})
+Q.update(SOURCE_VIEW=77, TABLE_COL_W=78, TABLE_DIVIDER=79, FONT_SET=80)
 FP_NEXT, FP_CASE = 7, 3  # FindPart
 US_CHECKING, US_LATEST, US_AVAILABLE, US_CHECK_FAILED = 1, 2, 3, 7  # UpdateStatus
 ACCENT = (0x09, 0x69, 0xDA)  # P_ACCENT, light theme
@@ -119,10 +120,12 @@ def windows_of(pid):
 
 def find_window(pid, timeout=5.0):
     end = time.time() + timeout
+    name = ctypes.create_unicode_buffer(128)
     while time.time() < end:
-        found = windows_of(pid)
-        if found:
-            return found[0]
+        for hwnd in windows_of(pid):
+            u32.GetClassNameW(hwnd, name, len(name))
+            if name.value == "FastMD.Document":
+                return hwnd
         time.sleep(0.05)
     raise RuntimeError("window not found")
 
@@ -6330,6 +6333,182 @@ def test_recovery_scanner():
     return ok
 
 
+def test_source_view():
+    doc = OUT / "source-navigation.md"
+    initial = "alpha\r\n**beta**"
+    doc.write_bytes(initial.encode())
+    proc, h = launch_edit(doc, size="--size=800x600")
+    try:
+        keys(h, [0xBF], ctrl=True)
+        ok = check("Ctrl+/ opens an editable source view", q(h, "SOURCE_VIEW") and q(h, "EDITING"))
+        keys(h, [VK["home"]], ctrl=True)
+        keys(h, [VK["end"], VK["right"]])
+        type_text(h, "X")
+        cmd(h, "SAVE")
+        ok &= check("Right crosses the whole CRLF before inserting", doc.read_bytes() == b"alpha\r\nX**beta**")
+        cmd(h, "FIND")
+        field = q(h, "FIND_EDIT")
+        u32.SendMessageW(field, 0x00B1, 0, -1)  # EM_SETSEL
+        type_text(h, "**")
+        ok &= check("source search includes Markdown delimiters", q(h, "MATCHES") == 2)
+        cmd(h, "FIND_CLOSE")
+        set_clipboard("sentinel")
+        keys(h, [ord("A"), ord("C")], ctrl=True)
+        ok &= check("source copy includes literal Markdown delimiters", clipboard() == "alpha\r\nX**beta**")
+        set_clipboard("**貼**")
+        keys(h, [ord("V")], ctrl=True)
+        keys(h, [VK["return"]])
+        post(h, 0x0286, ord("中"))  # WM_IME_CHAR, a committed Unicode character from the IME window
+        cmd(h, "SAVE")
+        ok &= check("literal paste, one Enter and IME result", doc.read_bytes() == "**貼**\r\n中".encode())
+        keys(h, [VK["home"]], ctrl=True)
+        keys(h, [VK["right"]], shift=True)
+        keys(h, [ord("X")], ctrl=True)
+        cmd(h, "SAVE")
+        ok &= check("cut removes just the selected delimiter", clipboard() == "*" and doc.read_bytes() == "*貼**\r\n中".encode())
+        cmd(h, "UNDO")
+        cmd(h, "SAVE")
+        ok &= check("raw undo restores the exact bytes", doc.read_bytes() == "**貼**\r\n中".encode())
+        cmd(h, "REDO")
+        cmd(h, "SAVE")
+        ok &= check("raw redo repeats the cut", doc.read_bytes() == "*貼**\r\n中".encode())
+        keys(h, [ord("A")], ctrl=True)
+        type_text(h, "😀")
+        keys(h, [VK["left"]])
+        type_text(h, "Q")
+        keys(h, [VK["delete"]])
+        cmd(h, "SAVE")
+        ok &= check("source navigation and deletion keep a surrogate pair together", doc.read_bytes() == b"Q")
+        set_clipboard("top\r" + "\r" * 150 + "bottom")
+        keys(h, [ord("A"), ord("V")], ctrl=True)
+        keys(h, [VK["end"]], ctrl=True)
+        rect = wt.RECT()
+        u32.GetClientRect(h, ctypes.byref(rect))
+        caret = q(h, "CARET")
+        ok &= check("the final source-only line is visible in a CR document",
+                    q(h, "SCROLLY") > 0 and caret != -1 and 0 <= (caret >> 16) < rect.bottom)
+        shot(h, "source-view-light")
+        shot_dark(h, "source-view-dark")
+        keys(h, [0xBF], ctrl=True)
+        ok &= check("Ctrl+/ returns to rendered editing", q(h, "SOURCE_VIEW") == 0 and q(h, "EDITING") == 1)
+        post(h, 0x0286, ord("文"))
+        cmd(h, "SAVE")
+        ok &= check("committed IME text reaches rendered editing once", doc.read_bytes().decode().count("文") == 1)
+        keys(h, [0xBF], ctrl=True)
+        cmd(h, "EDIT_EXIT")
+        ok &= check("leaving edit mode restores the rendered reader", not q(h, "SOURCE_VIEW") and not q(h, "EDITING"))
+        return ok
+    finally:
+        close_edit(proc, h)
+
+
+def test_table_resize():
+    doc = OUT / "table-resize.md"
+    original = ("# First\n\n| Name | Value |\n| --- | --- |\n| a | one |\n\n"
+                "# Second\n\n| Name | Value |\n| --- | --- |\n| b | two |\n")
+    doc.write_bytes(original.encode())
+    proc, h = launch_edit(doc)
+    try:
+        cmd(h, "EDIT_TOGGLE")
+
+        def table_blocks():
+            return [i for i in range(q(h, "BLOCK_COUNT")) if q(h, "TABLE_COL_W", i << 16) > 0]
+
+        def width(block):
+            return q(h, "TABLE_COL_W", (block << 16) | 1)
+
+        tables = table_blocks()
+        if not check("both same-heading tables are laid out", len(tables) == 2):
+            return False
+        first, second = tables
+        initial = [width(first), width(second)]
+        y = q(h, "BLOCK_Y", first) + 10
+        rect = wt.RECT()
+        u32.GetClientRect(h, ctypes.byref(rect))
+        grip = [x for x in range(rect.right) if q(h, "TABLE_DIVIDER", lp(x, y)) == ((1 << 16) | first)]
+        if not check("first table's outer divider is reachable", bool(grip)):
+            return False
+        x = grip[len(grip) // 2]
+        drag(h, x, y, x + 72, y)
+        resized = width(first)
+        ok = check("only the dragged table changes", resized > initial[0] and width(second) == initial[1])
+        ok &= check("resizing preserves Markdown and its undo history", doc.read_bytes() == original.encode() and not q(h, "EDIT_DIRTY"))
+        keys(h, [0xBF], ctrl=True)
+        keys(h, [VK["home"]], ctrl=True)
+        set_clipboard("lead\n\n")
+        keys(h, [ord("V")], ctrl=True)
+        keys(h, [0xBF], ctrl=True)
+        tables = table_blocks()
+        ok &= check("resized table follows an insertion before both tables",
+                    len(tables) == 2 and [width(i) for i in tables] == [resized, initial[1]])
+        cmd(h, "UNDO")
+        cmd(h, "SAVE")
+        ok &= check("undoing the insertion restores the file", doc.read_bytes() == original.encode())
+        return ok
+    finally:
+        close_edit(proc, h)
+
+
+def test_drag_release_outside():
+    doc = OUT / "drag-release.md"
+    doc.write_text("\n\n".join(f"Paragraph {i:03d} with a full line of selectable text." for i in range(160)),
+                   encoding="utf-8")
+    proc, h = launch_edit(doc, size="--size=800x535")
+    try:
+        cmd(h, "EDIT_TOGGLE")
+        wheel(h, 300, 240, -4, wait=0.8)
+        settle(h)
+        x = q(h, "TEXT_LEFT") + 32
+        post(h, WM_LBUTTONDOWN, MK_LBUTTON, lp(x, 150))
+        post(h, WM_MOUSEMOVE, MK_LBUTTON, lp(x + 70, 165))
+        wheel(h, x + 70, 165, -3, wait=0.8)
+        before = q(h, "CARET")
+        post(h, WM_LBUTTONUP, 0, lp(x + 70, 20), wait=0.3)
+        after = q(h, "CARET")
+        return check("releasing a selection over the toolbar reveals its hidden endpoint",
+                     before != -1 and ctypes.c_short(before >> 16).value < 44 and
+                     after != -1 and 44 <= ctypes.c_short(after >> 16).value < 535)
+    finally:
+        close_edit(proc, h)
+
+
+def test_sidebar_and_fonts():
+    docs = [OUT / "sidebar-first.md", OUT / "sidebar-second.md"]
+    for doc in docs:
+        doc.write_bytes(doc.stem.encode())
+        proc, h = launch(doc)
+        close_and_wait(proc, h)
+    proc, h = launch(docs[1])
+    try:
+        keys(h, [0xDC], ctrl=True)
+        ok = check("recent files open on a page without headings", q(h, "TOC_OPEN") and q(h, "TOC_DOCKED"))
+        scale = u32.GetDpiForWindow(h) / 96.0
+        click(h, int(75 * scale), int((46 + 48 + 20) * scale), 0.6)
+        ok &= check("the sidebar opens the selected recent file", title_of(h).startswith(docs[0].name))
+        cmd(h, "BACK")
+        ok &= check("Back returns to the previous file", title_of(h).startswith(docs[1].name))
+        cmd(h, "SETTINGS")
+        sh = q(h, "SETTINGS_HWND")
+        click_setting(h, sh, 102)  # Microsoft YaHei
+        click_setting(h, sh, 903)  # Chinese interface
+        for theme in (3, 4, 5):
+            click_setting(h, sh, theme)
+            ok &= check(f"theme {theme} is selectable", reg_value("Theme") == theme)
+        post(sh, WM_KEYDOWN, VK["esc"])
+        ok &= check("YaHei and Chinese saved", reg_value("Font") == 2 and q(h, "LANG") == 2)
+    finally:
+        close_and_wait(proc, h)
+    proc, h = launch(docs[1])
+    try:
+        ok &= check("YaHei and Chinese survive reopening", q(h, "FONT_SET") == 2 and q(h, "LANG") == 2)
+        return ok
+    finally:
+        close_and_wait(proc, h)
+        for key in ("Theme", "Font", "Language", "Outline"):
+            del_reg(key)
+
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     reset_profile()
@@ -6340,6 +6519,8 @@ def main():
     shutil.copy(REPO / "bench" / "corpus" / "img" / "diagram0.png", OUT / "img" / "diagram0.png")
     ok = True
     tests = [("basics", lambda: test_basics(doc)), ("hscroll", lambda: test_hscroll(doc)), ("outline", test_outline),
+             ("source_view", test_source_view), ("table_resize", test_table_resize), ("sidebar_fonts", test_sidebar_and_fonts),
+             ("edit_drag_release", test_drag_release_outside),
              ("positions", lambda: test_positions(doc)), ("find", test_find), ("start_screen", test_start_screen),
              ("links", lambda: test_links(doc)), ("footnotes", test_footnotes), ("html", test_html),
              ("remote_images", test_remote_images), ("svg", test_svg), ("languages", test_languages),

@@ -18,10 +18,11 @@ enum Pal : uint8_t {
     P_COUNT
 };
 
-enum ThemeMode : uint8_t { TM_SYSTEM = 0, TM_LIGHT, TM_DARK };
+enum ThemeMode : uint8_t { TM_SYSTEM = 0, TM_LIGHT, TM_DARK, TM_ELEGANT, TM_NORD, TM_WARM };
 
 extern const uint32_t* g_pal;  // current palette, 0xRRGGBB per Pal
 void SetDarkPalette(bool dark);
+void SetTheme(ThemeMode mode);  // full palette selection, including the imported ColaMD themes
 bool PaletteIsDark();
 bool SystemPrefersDark();      // HKCU ...\Themes\Personalize\AppsUseLightTheme == 0
 bool SystemHighContrast();     // Windows is in a high-contrast theme

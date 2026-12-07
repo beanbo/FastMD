@@ -26,7 +26,7 @@ struct ViewState {
     uint32_t selA, selB;
     uint32_t anchor;   // block the window was scrolled to, and the offset into it: the reading place
     float anchorOff;
-    bool caret, tocOpen, findOpen, dark;
+    bool caret, tocOpen, findOpen, sourceView;
     int hoverLink, hoverCode, hoverHeading, hoverTask, focusLink;
     Canvas* canvas;
 };
@@ -35,7 +35,7 @@ void Save(ViewState& v) {
     v.pxW = g.pxW; v.pxH = g.pxH; v.dpi = g.dpi; v.zoom = g.cfg.zoom;
     v.textW = g.textW; v.wideW = g.wideW; v.scrollY = g.scrollY; v.targetY = g.targetY;
     v.selA = g.selAnchor; v.selB = g.selFocus; v.caret = g.caretOn;
-    v.tocOpen = g.tocOpen; v.findOpen = g.findOpen; v.dark = PaletteIsDark();
+    v.tocOpen = g.tocOpen; v.findOpen = g.findOpen; v.sourceView = g.sourceView;
     v.hoverLink = g.hoverLink; v.hoverCode = g.hoverCode; v.hoverHeading = g.hoverHeading; v.hoverTask = g.hoverTask;
     v.focusLink = g.focusLink;
     v.canvas = g.canvas;
@@ -47,17 +47,18 @@ void Restore(const ViewState& v) {
     delete g.canvas;  // the print canvas; the window's own is put back below
     g.canvas = v.canvas;
     g.fitWide = false;
+    g.sourceView = v.sourceView;
     g.pxW = v.pxW; g.pxH = v.pxH; g.dpi = v.dpi; g.cfg.zoom = v.zoom;
     g.scrollY = v.scrollY; g.targetY = v.targetY;
     g.selAnchor = v.selA; g.selFocus = v.selB; g.caretOn = v.caret;
     g.tocOpen = v.tocOpen; g.findOpen = v.findOpen;
     g.hoverLink = v.hoverLink; g.hoverCode = v.hoverCode; g.hoverHeading = v.hoverHeading; g.hoverTask = v.hoverTask;
     g.focusLink = v.focusLink;
-    SetDarkPalette(v.dark);
+    SetTheme(g.cfg.theme);  // restore the user's palette (dark flag alone would lose Ele/Nor)
     Relayout();  // back to the window's width; the print generation's measure jobs are dropped
     // Relayout anchors the view on the block at the top of the *paper* layout, which means nothing here: put the
     // reading place back on the block the window was actually showing.
-    if (v.anchor < g.Y.size()) g.scrollY = g.Y[v.anchor] + v.anchorOff;
+    if (!v.sourceView && v.anchor < g.Y.size()) g.scrollY = g.Y[v.anchor] + v.anchorOff;
     g.scrollY = std::clamp(g.scrollY, 0.f, MaxScroll());
     g.targetY = std::clamp(g.scrollY + (v.targetY - v.scrollY), 0.f, MaxScroll());
     ForceFullRedraw();
@@ -146,7 +147,8 @@ bool PrintPages(HDC dc, const wchar_t* jobName, const wchar_t* outFile, int from
     g.caretOn = false;
     g.hoverLink = g.hoverCode = g.hoverHeading = g.hoverTask = g.focusLink = -1;
     SetDarkPalette(false);  // dark pages are for screens
-    g.fitWide = true;       // paper does not scroll: a wide diagram shrinks to the page instead
+    g.fitWide = true;
+    g.sourceView = false;       // paper does not scroll: a wide diagram shrinks to the page instead
     pg.pageH = pg.areaH / s;
 
     ClearLayoutCache();

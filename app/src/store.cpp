@@ -215,15 +215,15 @@ uint64_t FileTimeU64(const FILETIME& ft) { return ((uint64_t)ft.dwHighDateTime <
 // ------------------------------------------------------------------------------------------------ settings
 void LoadConfig(Config& c, std::wstring* findQuery) {
     HKEY k = OpenKey(false);
-    c.theme = (ThemeMode)std::min<DWORD>(GetDword(k, L"Theme", TM_SYSTEM), TM_DARK);
+    c.theme = (ThemeMode)std::min<DWORD>(GetDword(k, L"Theme", TM_SYSTEM), TM_WARM);
     c.zoom = std::clamp(GetDword(k, L"ZoomPercent", 100), 50ul, 300ul) / 100.f;
     c.column = (uint8_t)std::min<DWORD>(GetDword(k, L"Column", COL_NORMAL), COL_FULL);
     c.wrapCode = GetDword(k, L"WrapCode", 0) != 0;
     c.tocOpen = GetDword(k, L"Outline", 0) != 0;
-    c.font = (uint8_t)std::min<DWORD>(GetDword(k, L"Font", FONT_SEGOE), FONT_SITKA);
+    c.font = (uint8_t)std::min<DWORD>(GetDword(k, L"Font", FONT_SEGOE), FONT_YAHEI);
     c.fontSize = (int)std::clamp(GetDword(k, L"FontSize", 16), 12ul, 24ul);
     c.smoothScroll = GetDword(k, L"SmoothScroll", 1) != 0;
-    c.language = (uint8_t)std::min<DWORD>(GetDword(k, L"Language", LANG_AUTO), LANG_EN);
+    c.language = (uint8_t)std::min<DWORD>(GetDword(k, L"Language", LANG_AUTO), LANG_ZH);
     c.remoteImages = (uint8_t)std::min<DWORD>(GetDword(k, L"RemoteImages", 0), 2);
     c.updateCheck = GetDword(k, L"UpdateCheck", 1) != 0;
     c.editor = GetString(k, L"Editor");

@@ -208,6 +208,12 @@ static void ResetViewState() {
     g.hoverLink = g.hoverCode = g.hoverHBlock = g.dragHBlock = g.hbarFlash = -1;
     g.hotHBar = false;
     g.hx.clear();
+    g.sourcePending = g.sourceView = false;
+    g.sourceLines.clear();
+    g.sourceX = 0;
+    g.tcolStartWidths.clear();
+    g.dragTableBlock = g.hoverTableBlock = -1;
+    g.hoverTableCol = 0;
     g.focusLink = g.ctxLink = g.ctxImage = -1;
     g.hoverTask = g.downTask = -1;
     g.tocHover = -1;

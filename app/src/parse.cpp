@@ -14,6 +14,9 @@
 #include "emoji_table.h"
 #include "html.h"
 #include "formulas.h"
+#ifndef FASTMD_NO_APP
+#include "strings.h"
+#endif
 #include <cwchar>
 #include <unordered_map>
 
@@ -85,14 +88,21 @@ struct Ctx {
     int quote;         // index into Doc::quotes
 };
 
-struct AlertSpec { const wchar_t* tag; const wchar_t* title; wchar_t icon; };
+struct AlertSpec { const wchar_t* tag; const wchar_t* title; wchar_t icon; const wchar_t* zh; };
 const AlertSpec kAlerts[] = {
-    {L"[!NOTE]", L"Note", 0xE946},       // Segoe Fluent Icons: Info
-    {L"[!TIP]", L"Tip", 0xEA80},         // Lightbulb
-    {L"[!IMPORTANT]", L"Important", 0xE171},
-    {L"[!WARNING]", L"Warning", 0xE7BA},
-    {L"[!CAUTION]", L"Caution", 0xEA39},
+    {L"[!NOTE]", L"Note", 0xE946, L"备注"},       // Segoe Fluent Icons: Info
+    {L"[!TIP]", L"Tip", 0xEA80, L"提示"},         // Lightbulb
+    {L"[!IMPORTANT]", L"Important", 0xE171, L"重要"},
+    {L"[!WARNING]", L"Warning", 0xE7BA, L"警告"},
+    {L"[!CAUTION]", L"Caution", 0xEA39, L"注意"},
 };
+
+const wchar_t* AlertTitle(const AlertSpec& a) {
+#ifndef FASTMD_NO_APP
+    if (UiLanguage() == UL_ZH) return a.zh;
+#endif
+    return a.title;  // the doc model keeps English in headless builds (bench, fuzz, edit tests)
+}
 
 struct Builder {
     Doc& d;
@@ -813,7 +823,7 @@ struct Builder {
         uint32_t ts = (uint32_t)d.text.size(), rs = (uint32_t)d.runs.size();
         d.text.push_back(spec.icon);
         d.text += L"  ";
-        d.text += spec.title;
+        d.text += AlertTitle(spec);
         uint32_t T = (uint32_t)d.text.size() - ts;
         uint8_t pal = (uint8_t)(P_ALERT_NOTE + alert - 1);
         d.runs.push_back(Run{ts, 1, F_ICON, pal, 0, 0});
@@ -883,7 +893,7 @@ struct Builder {
             std::wstring title;
             title.push_back(kAlerts[a].icon);
             title += L"  ";
-            title += kAlerts[a].title;
+            title += AlertTitle(kAlerts[a]);
             uint32_t T = (uint32_t)title.size();
             int32_t shift = (int32_t)T - (int32_t)k;
             d.text.replace(tStart, k, title);

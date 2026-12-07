@@ -113,8 +113,6 @@ static bool RestoredRect(RECT* out) {
 }
 
 // ------------------------------------------------------------------------------------------------ theme / settings
-static bool WantDark() { return g.cfg.theme == TM_DARK || (g.cfg.theme == TM_SYSTEM && SystemPrefersDark()); }
-
 static void ApplyWindowChrome(HWND h) {
     BOOL dark = PaletteIsDark();
     DwmSetWindowAttribute(h, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
@@ -123,10 +121,13 @@ static void ApplyWindowChrome(HWND h) {
 }
 
 void ApplyTheme() {
-    bool dark = WantDark();
-    // high contrast: the palette comes from the system colours, and those can change without the dark flag moving
-    if (dark == PaletteIsDark() && PaletteIsHighContrast() == SystemHighContrast() && !SystemHighContrast()) return;
-    SetDarkPalette(dark);
+    // Light↔Ele and Dark↔Nor keep the same dark flag: compare the effective theme, not just the flag.
+    static uint8_t s_applied = 255;
+    uint8_t effective = g.cfg.theme == TM_SYSTEM ? (SystemPrefersDark() ? TM_DARK : TM_LIGHT) : (uint8_t)g.cfg.theme;
+    if (effective == s_applied && PaletteIsHighContrast() == SystemHighContrast() && !SystemHighContrast()) return;
+    s_applied = effective;
+    SetTheme(g.cfg.theme);
+    ForceFullRedraw();  // cached frames are keyed by the dark flag alone; Light↔Ele / Dark↔Nor keep that flag
     if (g.hwnd) {
         ApplyWindowChrome(g.hwnd);
         // (the brush it replaces goes: one GDI object leaked on every theme switch until Phase 4)
@@ -147,7 +148,10 @@ void ApplyTheme() {
 }
 
 static UiLang ResolveLanguage() {
-    return g.cfg.language == LANG_RU ? UL_RU : g.cfg.language == LANG_EN ? UL_EN : SystemUiLanguage();
+    if (g.cfg.language == LANG_RU) return UL_RU;
+    if (g.cfg.language == LANG_EN) return UL_EN;
+    if (g.cfg.language == LANG_ZH) return UL_ZH;
+    return SystemUiLanguage();
 }
 
 static void TypographyOptions(Typography& t) {
@@ -188,7 +192,14 @@ static void BroadcastSettings() {
 
 void ApplySettings(uint32_t changed, bool persist) {
     if (changed & (SC_THEME | SC_TYPE | SC_LANGUAGE | SC_COLUMN)) PopoverClose();  // (edit mode's popover, §2.4)
-    if (changed & SC_LANGUAGE) SetUiLanguage(ResolveLanguage());
+    if (changed & SC_LANGUAGE) {
+        SetUiLanguage(ResolveLanguage());
+        // alert titles are baked into the parsed document: re-parse so they take the new language too
+        if (!g.path.empty() && g.ready && !g.firstFrame) {
+            if (g.editing) EditThemeChanged();
+            else ReloadDocument();
+        }
+    }
     if (changed & SC_THEME) ApplyTheme();
     if (g.ready) {
         if (changed & SC_TYPE) RebuildTypography();
@@ -336,7 +347,7 @@ void Command(UINT id, UINT arg) {
         if (RegisterAssociation(true)) ShowToast(Tr(S_ASSOC_OK), 5000);
         else ShowToast(Tr(S_ASSOC_FAIL), 3000);
         break;
-    case CMD_TOC: if (TocAvailable()) TocSetOpen(!g.tocOpen); break;
+    case CMD_TOC: if (TocAvailable()) { if (!g.tocOpen) SidebarSetTab(0); TocSetOpen(!g.tocOpen); } break;
     case CMD_COL_NARROW: case CMD_COL_NORMAL: case CMD_COL_WIDE: case CMD_COL_FULL: SetColumn(id - CMD_COL_NARROW, false); break;
     case CMD_COL_NARROWER: SetColumn(g.cfg.column - 1, true); break;
     case CMD_COL_WIDER: SetColumn(g.cfg.column + 1, true); break;
@@ -503,11 +514,7 @@ static void ScrollTest() {  // steady-state cost of a scrolling frame, logged to
     PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
 }
 
-// The language hotkey of Windows' settings (Ctrl+Shift or Alt+Shift) reaches a thread only through TSF, and
-// ImmDisableIME(0) keeps TSF out of this thread: the hotkey did nothing over the page, and edit mode typed on in the
-// same layout (Win+Space, the shell's own switcher, did work). A thread manager of our own brings the hotkey back
-// even under ImmDisableIME (measured: ≈5 ms). It starts from a timer after the first frame, so start-up still pays
-// nothing. No document is ever given to it: IME composition stays in the EDITs of the input thread (find, popups).
+// Activate the keyboard-layout hotkey after first paint, including in the optional --no-ime reading mode.
 static bool g_tsf = false;  // Q_TSF
 static void StartTextServices() {
     ITfThreadMgr* tm = nullptr;
@@ -527,7 +534,7 @@ static void AfterFirstFrame() {
     // and the shell call goes on with state that has just been freed. So this thread takes an apartment before any
     // worker starts and never releases it; after the first frame, so start-up pays nothing.
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    if (g.cfg.noIme) SetTimer(g.hwnd, TIMER_TSF, USER_TIMER_MINIMUM, nullptr);  // (fires after the icons' paint)
+    SetTimer(g.hwnd, TIMER_TSF, USER_TIMER_MINIMUM, nullptr);  // (fires after the icons' paint)
     StartBackgroundWork();
     DragAcceptFiles(g.hwnd, TRUE);
     if (!g.path.empty()) SHAddToRecentDocs(SHARD_PATHW, g.path.c_str());
@@ -567,10 +574,10 @@ static void Frame() {  // animation frame outside WM_PAINT, paced by DWM
 }
 
 // ------------------------------------------------------------------------------------------------ mouse
-static bool InScrollbar(float x) { return !g.path.empty() && g.docH > ViewH() + 1 && x >= ViewW() - 14; }
+static bool InScrollbar(float x) { return !g.path.empty() && DisplayDocHeight() > ViewH() + 1 && x >= ViewW() - 14; }
 static float ThumbTop(float* th) {  // the track starts under edit mode's bar and a strip
     float top = ScrollTrackTop(), trackH = ViewH() - 2 - top;
-    *th = std::max(32.f, trackH * ViewH() / g.docH);
+    *th = std::max(32.f, trackH * ViewH() / DisplayDocHeight());
     return top + (trackH - *th) * (MaxScroll() > 0 ? g.scrollY / MaxScroll() : 0);
 }
 
@@ -579,6 +586,10 @@ static float ThumbTop(float* th) {  // the track starts under edit mode's bar an
 static float SelectTop() { return g.editing ? EditInset() + g.stripH : 0.f; }
 
 static void UpdateSelectionTo(float x, float y) {
+    if (g.sourceView && g.editing) {  // source view: extend by row/column
+        SourceDrag(x, y);
+        return;
+    }
     if (g.editing) {  // edit mode's selection lives in the source
         EditMouseDrag(x, y);
         return;
@@ -603,6 +614,33 @@ static const wchar_t* FindTip(int part) {
 
 static void OnMouseMove(int mx, int my) {
     float x = mx / Scale(), y = my / Scale();
+    if (g.dragTableBlock >= 0) {  // capture guarantees the matching button-up ends it
+        int b = g.dragTableBlock;
+        if (b >= 0 && (size_t)b < g.doc.blocks.size() && g.doc.blocks[b].kind == BK_TABLE &&
+            g.doc.blocks[b].aux < g.doc.tables.size() &&
+            g.tcolStartWidths.size() == g.doc.tables[g.doc.blocks[b].aux].cols &&
+            g.dragTableCol < g.tcolStartWidths.size()) {
+            const uint32_t cols = (uint32_t)g.tcolStartWidths.size();
+            std::vector<float> w = g.tcolStartWidths;  // first move froze every column at its current width
+            float wanted = g.dragTableStartW + (x - g.dragTableStartX);
+            if (g.dragTableCol + 1 < cols) {
+                // A line between two columns only trades width between those two neighbours. The table's total
+                // width stays put; every other column is left alone. Text in the narrowed cell re-wraps in
+                // LayoutTable (SetMaxWidth + the body format's emergency wrapping).
+                float pair = w[g.dragTableCol] + w[g.dragTableCol + 1];
+                float minW = std::min(24.f, std::max(1.f, pair * 0.5f - 1.f));
+                w[g.dragTableCol] = std::clamp(wanted, minW, pair - minW);
+                w[g.dragTableCol + 1] = pair - w[g.dragTableCol];
+            } else {
+                // The right border of the last column is the only handle that may widen the whole table.
+                w[g.dragTableCol] = std::clamp(wanted, 24.f, 6000.f);
+            }
+            TableWidthChanged((uint32_t)b, std::move(w));
+            g.hoverTableBlock = b;
+            g.hoverTableCol = g.dragTableCol;
+        }
+        return;
+    }
     if (g.dragKind >= 0 && GetKeyState(VK_LBUTTON) < 0) {  // the press under the mouse starts moving: drag it out
         int dx = std::abs(mx - g.downX), dy = std::abs(my - g.downY);
         if (dx > GetSystemMetrics(SM_CXDRAG) || dy > GetSystemMetrics(SM_CYDRAG)) {
@@ -672,13 +710,19 @@ static void OnMouseMove(int mx, int my) {
     int home = g.path.empty() ? HomeItemAt(x, y) : -1;
     bool hot = !overlay && InScrollbar(x);
     bool onHBar = false, onBtn = false;
-    int hblock = (overlay || hot) ? -1 : HScrollBlockAt(x, y, &onHBar);
-    int link = (overlay || hot) ? -1 : LinkAt(x, y);
-    int code = (overlay || hot) ? -1 : CodeBlockAt(x, y, &onBtn);
-    int task = (overlay || hot) ? -1 : TaskAt(x, y);
+    const bool page = !g.sourceView && !overlay && !hot;
+    int hblock = !page ? -1 : HScrollBlockAt(x, y, &onHBar);
+    int link = !page ? -1 : LinkAt(x, y);
+    int code = !page ? -1 : CodeBlockAt(x, y, &onBtn);
+    int task = !page ? -1 : TaskAt(x, y);
     bool onAnchor = false;
-    int heading = (overlay || hot || link >= 0 || task >= 0) ? -1 : HeadingAt(x, y, &onAnchor);
-    bool onSummary = !overlay && !hot && link < 0 && SummaryAt(x, y) >= 0;
+    int heading = (!page || link >= 0 || task >= 0) ? -1 : HeadingAt(x, y, &onAnchor);
+    bool onSummary = page && link < 0 && SummaryAt(x, y) >= 0;
+    int tcolBlock = -1;
+    uint32_t tcolCol = 0;
+    if (g.editing && !g.sourceView && !overlay && !hot && !onHBar && link < 0 && code < 0 && task < 0 &&
+        heading < 0 && !onSummary)
+        tcolBlock = TableDividerAt(x, y, &tcolCol);
     std::wstring tip = tocBtn ? std::wstring(Tr(S_TOC_BUTTON_TIP))
                      : pencil ? std::wstring(Tr(S_ED_PENCIL_TIP))
                      : gear   ? (UpdateAvailable() ? Tr(S_SETTINGS_BUTTON_UPDATE_TIP) + UpdateVersion()
@@ -687,7 +731,7 @@ static void OnMouseMove(int mx, int my) {
     if (fpart != g.findHot || tocItem != g.tocHover || tocBtn != g.tocBtnHot || gear != g.settingsBtnHot ||
         hot != g.hotScroll || link != g.hoverLink || code != g.hoverCode || onBtn != g.hoverCopyBtn ||
         hblock != g.hoverHBlock || onHBar != g.hotHBar || home != g.recentHover || heading != g.hoverHeading ||
-        task != g.hoverTask || tip != g.tip) {
+        task != g.hoverTask || tcolBlock != g.hoverTableBlock || tcolCol != g.hoverTableCol || tip != g.tip) {
         g.hoverHeading = heading;
         g.hoverTask = task;
         g.findHot = fpart;
@@ -701,17 +745,20 @@ static void OnMouseMove(int mx, int my) {
         g.hoverHBlock = hblock;
         g.hotHBar = onHBar;
         g.recentHover = home;
+        g.hoverTableBlock = tcolBlock;
+        g.hoverTableCol = tcolCol;
         g.tip = tip;
         Invalidate();
     }
     LPCWSTR cur = IDC_ARROW;
     bool linkHand = link >= 0 && (!g.editing || GetKeyState(VK_CONTROL) < 0);  // edit mode: a click edits the link text
     if (linkHand || onBtn || tocBtn || gear || pencil || onAnchor || onSummary || task >= 0 || tocItem >= 0 ||
-        tocItem == -2 || home >= 0 || (fpart != FP_NONE && fpart != FP_BAR && fpart != FP_FIELD && fpart != FP_COUNT))
+        tocItem <= -2 || home >= 0 || (fpart != FP_NONE && fpart != FP_BAR && fpart != FP_FIELD && fpart != FP_COUNT))
         cur = IDC_HAND;
     else if (fpart == FP_FIELD) cur = IDC_IBEAM;
+    else if (tcolBlock >= 0 || g.dragTableBlock >= 0) cur = IDC_SIZEWE;
     else if (g.editing && !overlay && !hot && !onHBar) {  // the whole document column takes text; objects are clicked
-        cur = x >= DocLeft() && ImageAt(x, y) < 0 ? IDC_IBEAM : IDC_ARROW;
+        cur = x >= DocLeft() && (g.sourceView || ImageAt(x, y) < 0) ? IDC_IBEAM : IDC_ARROW;
     } else if (!overlay && !hot && !onHBar && !g.path.empty()) {
         uint32_t pos;
         bool inside = false;
@@ -736,7 +783,7 @@ static void OnLButtonDown(int mx, int my, WPARAM keys) {
     if (BubbleMouse(x, y, true)) return;  // the link bubble's buttons
     if (BarMouse(x, y, true)) return;    // edit mode's toolbar
     if (TocHit(x, y, &item)) { TocClick(item); return; }
-    if (TocButtonHit(x, y)) { TocSetOpen(true); return; }
+    if (TocButtonHit(x, y)) { SidebarSetTab(0); TocSetOpen(true); return; }
     if (PencilMouse(x, y, true)) return;  // into edit mode
     if (SettingsButtonHit(x, y)) { SettingsOpen(); return; }
     if (TocOverlayOpen()) { TocSetOpen(false); return; }  // a click beside the drawer closes it
@@ -755,6 +802,36 @@ static void OnLButtonDown(int mx, int my, WPARAM keys) {
         g.userMoved = true;
         Invalidate();
         return;
+    }
+    // Source view: place the plain-text caret by row/column and start a selection drag.
+    if (g.sourceView && g.editing) {
+        SourceClick(x, y, (keys & MK_SHIFT) != 0);
+        g.selecting = true;
+        g.downOnLink = false;
+        return;
+    }
+    // Edit mode's table column divider: grab it before the text/caret path. The press already has capture.
+    if (g.editing && !g.sourceView) {
+        uint32_t tcol = 0;
+        int tb = TableDividerAt(x, y, &tcol);
+        if (tb >= 0 && (size_t)tb < g.cache.size() && g.cache[tb] && g.cache[tb]->table &&
+            g.doc.blocks[tb].aux < g.doc.tables.size()) {
+            const Table& t = g.doc.tables[g.doc.blocks[tb].aux];
+            g.dragTableBlock = tb;
+            g.dragTableCol = tcol;
+            g.dragTableStartX = x;
+            g.tcolStartWidths = g.cache[tb]->table->colW;  // freeze all columns from what is on screen now
+            if (g.tcolStartWidths.size() != t.cols || tcol >= t.cols) {
+                g.dragTableBlock = -1;
+                g.tcolStartWidths.clear();
+            } else {
+                g.dragTableStartW = g.tcolStartWidths[tcol];
+                g.selecting = false;
+                g.downOnLink = false;
+                Invalidate();
+                return;
+            }
+        }
     }
     bool onHBar = false;
     int hb = HScrollBlockAt(x, y, &onHBar);
@@ -842,8 +919,10 @@ static void OnLButtonDown(int mx, int my, WPARAM keys) {
 }
 
 static void OnLButtonUp(int mx, int my) {
-    ReleaseCapture();
+    bool resizedTable = g.dragTableBlock >= 0;
+    ReleaseCapture();  // WM_CAPTURECHANGED finishes a table drag, including a capture lost to another window
     KillTimer(g.hwnd, TIMER_AUTOSCROLL);
+    if (resizedTable) return;
     if (g.draggingThumb) { g.draggingThumb = false; Invalidate(); return; }
     if (g.dragHBlock >= 0) { g.dragHBlock = -1; Invalidate(); return; }
     if (g.downTask >= 0) {  // pressed on a task box: released on the same box ticks it, anywhere else lets it be
@@ -855,6 +934,8 @@ static void OnLButtonUp(int mx, int my) {
         }
         return;
     }
+    // At the end of autoscroll, the nearest text stop can still lie under the toolbar or beyond the last visible row.
+    if (g.selecting && g.editing && (my / Scale() <= SelectTop() || my / Scale() >= ViewH())) RevealCaret();
     g.selecting = false;
     int dx = mx - g.downX, dy = my - g.downY;
     if (g.dragKind == DRAG_TEXT) {  // a press inside a selection that never moved was a click after all
@@ -966,7 +1047,15 @@ bool KeyCommand(WPARAM vk, bool ctrl, bool shift, bool alt) {
 
 static bool OnKeyDown(WPARAM vk, bool ctrl, bool shift, bool alt) {
     if (g.path.empty() && !ctrl && !alt && HomeKey(vk)) return true;
-    if (g.editing && EditKey((unsigned)vk, ctrl, shift, alt)) return true;  // edit mode first (EDIT-MODE.md §12.5)
+    // Ctrl+\ opens the sidebar. Handle it before the source/edit key routers so a plain-text caret, an open popup
+    // or edit mode can never swallow it. VK_OEM_102 covers layouts where the backslash key is not VK_OEM_5.
+    if (ctrl && !alt && (vk == VK_OEM_5 || vk == VK_OEM_102)) {
+        SidebarToggle();
+        return true;
+    }
+    if (ctrl && !shift && !alt && vk == VK_OEM_2) { SourceToggle(); return true; }
+    if (g.sourceView && SourceKey((unsigned)vk, ctrl, shift, alt)) return true;
+    if (g.editing && EditKey((unsigned)vk, ctrl, shift, alt)) return true;
     if (!g.editing && shift && !alt && KeySelect((unsigned)vk, ctrl, shift)) return true;  // Shift+arrows select (3.3)
     if (!ctrl && !alt) {
         switch (vk) {
@@ -1008,7 +1097,7 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
     switch (q) {
     case Q_SCROLLY: return std::lround(g.scrollY);
     case Q_TARGETY: return std::lround(g.targetY);
-    case Q_DOCH: return std::lround(g.docH);
+    case Q_DOCH: return std::lround(DisplayDocHeight());
     case Q_TOC_OPEN: return g.tocOpen;
     case Q_TOC_DOCKED: return TocDocked();
     case Q_TOC_COUNT: TocSync(); return (LRESULT)g.toc.size();
@@ -1030,7 +1119,22 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
     case Q_FIND_EDIT: return (LRESULT)FindEditHwnd();
     case Q_SETTINGS_HWND: return (LRESULT)SettingsHwnd();
     case Q_FIND_OPEN: return g.findOpen;
+    case Q_SOURCE_VIEW: return g.sourceView;
+    case Q_TABLE_COL_W: {
+        uint32_t b = (uint32_t)lp >> 16, c = (uint32_t)lp & 0xFFFF;
+        if (!g.editing || b >= g.cache.size() || !g.cache[b] || !g.cache[b]->table ||
+            b >= g.doc.blocks.size() || g.doc.blocks[b].kind != BK_TABLE ||
+            g.doc.blocks[b].aux >= g.doc.tables.size() || c >= g.doc.tables[g.doc.blocks[b].aux].cols)
+            return -1;
+        return std::lround(g.cache[b]->table->colW[c] * 100.f);
+    }
+    case Q_TABLE_DIVIDER: {
+        uint32_t c = 0;
+        int b = TableDividerAt(LOWORD(lp) / s, HIWORD(lp) / s, &c);
+        return b < 0 ? -1 : (LRESULT)MAKELONG(b, c);
+    }
     case Q_COLUMN: return g.cfg.column;
+    case Q_FONT_SET: return g.typo.fontSet;
     case Q_FONT_SIZE: return g.cfg.fontSize;
     case Q_WRAP: return g.cfg.wrapCode;
     case Q_LANG: return UiLanguage();
@@ -1082,6 +1186,11 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
     }
     case Q_CARET: {
         float cx, cy, ch;
+        // Source view paints its caret from g.srcCaret, not the rendered selection focus.
+        if (g.sourceView && g.editing) {
+            if (!SourceRect(&cx, &cy, &ch)) return -1;
+            return MAKELONG(std::lround(cx * s), std::lround((cy + ch * 0.5f) * s));
+        }
         if (!g.caretOn || !CaretPoint(g.selFocus, &cx, &cy, &ch)) return -1;
         return MAKELONG(std::lround(cx * s), std::lround((cy + ch * 0.5f) * s));
     }
@@ -1113,6 +1222,29 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
     // the rest of edit mode's queries answer once their features exist (§13: ids first, behaviour later)
     if (q >= Q_EDIT_DIRTY && q <= Q_EDIT_COLLAPSE) return -1;
     return 0;
+}
+
+// Keep Windows' composition and candidate UI beside the caret of the active view.
+static void PositionImeWindow(HWND hwnd) {
+    if (!g.editing || g.cfg.noIme) return;
+    float x, y, h;
+    if (g.sourceView) {
+        if (!SourceRect(&x, &y, &h)) return;  // raw view: put the candidate list at the source caret
+    } else if (!CaretPoint(g.selFocus, &x, &y, &h)) return;
+    HIMC himc = ImmGetContext(hwnd);
+    if (!himc) return;
+    COMPOSITIONFORM cf{};
+    cf.dwStyle = CFS_POINT;
+    float sc = Scale();
+    cf.ptCurrentPos.x = (int)std::lround(x * sc);
+    cf.ptCurrentPos.y = (int)std::lround((y + h) * sc);
+    ImmSetCompositionWindow(himc, &cf);
+    CANDIDATEFORM candidate{};
+    candidate.dwStyle = CFS_EXCLUDE;
+    candidate.ptCurrentPos = cf.ptCurrentPos;
+    candidate.rcArea = {cf.ptCurrentPos.x, (LONG)std::floor(y * sc), cf.ptCurrentPos.x + 2, cf.ptCurrentPos.y};
+    ImmSetCandidateWindow(himc, &candidate);
+    ImmReleaseContext(hwnd, himc);
 }
 
 // ------------------------------------------------------------------------------------------------ window procedure
@@ -1184,9 +1316,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSCHAR:
         if (g.findOpen && (towlower((wint_t)wp) == L'c' || towlower((wint_t)wp) == L'w')) return 0;  // no menu beep
         break;
+    case WM_IME_STARTCOMPOSITION: case WM_IME_COMPOSITION:
+        PositionImeWindow(hwnd);
+        break;  // the default IME window owns preedit, candidates, cancellation and result delivery
+    case WM_IME_CHAR:  // one committed UTF-16 code unit from the default IME window
     case WM_CHAR:  // typing goes to the document whenever it has the keyboard, even with the find bar open (§12.5)
         if (g.path.empty()) HomeChar((wchar_t)wp);
         else if (FindInputFocused()) FindTypeChar((wchar_t)wp);
+        else if (g.sourceView && g.editing) SourceChar((wchar_t)wp);
         else if (g.editing) EditChar((wchar_t)wp);
         else if (g.findOpen) FindTypeChar((wchar_t)wp);
         return 0;
@@ -1216,6 +1353,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (!g.ready || g.firstFrame) return 0;
         OnMouseMove(GET_X(lp), GET_Y(lp));
         return 0;
+    case WM_CAPTURECHANGED:
+        if (g.dragTableBlock >= 0) {
+            g.dragTableBlock = -1;
+            g.tcolStartWidths.clear();
+            MeasureUnknown();
+            Invalidate();
+        }
+        break;
     case WM_MOUSELEAVE:
         // A posted WM_MOUSEMOVE is followed at once by a leave (the real cursor is elsewhere): under the test hooks
         // the hover stays until the next move, so a test can look at a hovered button and its tooltip.
@@ -1466,7 +1611,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         if (a.rfind(L"--id=", 0) == 0) wcsncpy_s(g.cfg.id, a.c_str() + 5, _TRUNCATE);
         else if (a == L"--light") g.cfg.theme = TM_LIGHT;
         else if (a == L"--dark") g.cfg.theme = TM_DARK;
-        else if (a == L"--ime") g.cfg.noIme = false;
+        else if (a == L"--ime") g.cfg.noIme = false;     // kept: idempotent (IME is on by default now)
+        else if (a == L"--no-ime") g.cfg.noIme = true;   // read-only speed: disable IME on the UI thread
         else if (a == L"--anim") g.cfg.noAnim = false;
         else if (a.rfind(L"--zoom=", 0) == 0) g.cfg.zoom = std::clamp(ArgNumber(a.c_str() + 7, nullptr) / 100.f, 0.5f, 3.f);
         else if (a.rfind(L"--size=", 0) == 0) {
@@ -1479,7 +1625,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (a.rfind(L"--", 0) != 0) path = a;
     }
     if (bench) { g.cfg.sizeW = 1000; g.cfg.sizeH = 800; }  // PROTOCOL.md §5: 1000×800 DIP
-    SetDarkPalette(WantDark());
+    SetTheme(g.cfg.theme);
     TypographyOptions(g.typo);
 
     // geometry guess (the doc thread lays out for it before the window exists): the last closed window's client size

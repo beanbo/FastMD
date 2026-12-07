@@ -47,6 +47,7 @@ const wchar_t* FamilyFor(uint8_t set, int role, float px) {
         return pt <= 10.f ? L"Sitka Small" : pt <= 14.f ? L"Sitka Text" : pt <= 18.f ? L"Sitka Subheading"
              : pt <= 23.5f ? L"Sitka Heading" : pt <= 27.5f ? L"Sitka Display" : L"Sitka Banner";
     }
+    if (set == FONT_YAHEI) return L"Microsoft YaHei";
     return kRoles[role].display ? L"Segoe UI Variable Display" : px < 12.f ? L"Segoe UI Variable Small" : L"Segoe UI Variable Text";
 }
 }  // namespace
@@ -395,7 +396,7 @@ static float ApplyRuns(const Doc& d, const Typography& t, IDWriteTextLayout* L, 
     return tallest;
 }
 
-static TableLayout* LayoutTable(const Doc& d, const Typography& t, const Table& tb, float avail) {
+static TableLayout* LayoutTable(const Doc& d, const Typography& t, const Table& tb, float avail, bool fitPage) {
     auto* tl = new TableLayout();
     size_t n = (size_t)tb.rows * tb.cols;
     tl->cells.assign(n, nullptr);
@@ -430,7 +431,11 @@ static TableLayout* LayoutTable(const Doc& d, const Typography& t, const Table& 
     float sumNat = 0, sumMin = 0;
     for (uint32_t c = 0; c < tb.cols; c++) { sumNat += colNat[c]; sumMin += colMin[c]; }
     tl->colW.resize(tb.cols);
-    if (sumNat + 1 <= avail || sumNat <= sumMin) tl->colW = colNat;
+    // A drag freezes every column at its on-screen width: keep the set even when it is wider than the page (the
+    // table then scrolls sideways through the existing wide-block scroller). The override never reaches the source.
+    if (!fitPage && tb.colWidths.size() == tb.cols)
+        tl->colW = tb.colWidths;
+    else if (sumNat + 1 <= avail || sumNat <= sumMin) tl->colW = colNat;
     else if (sumMin + 1 >= avail) tl->colW = colMin;
     else {
         float extra = avail - 1 - sumMin;
@@ -460,7 +465,7 @@ static TableLayout* LayoutTable(const Doc& d, const Typography& t, const Table& 
     return tl;
 }
 
-BlockLayout* LayoutBlock(const Doc& d, const Typography& t, uint32_t index, float width) {
+BlockLayout* LayoutBlock(const Doc& d, const Typography& t, uint32_t index, float width, bool fitPage) {
     const Block& b = d.blocks[index];
     auto* bl = new BlockLayout();
     float w = std::max(40.f, width - b.indent);
@@ -496,7 +501,7 @@ BlockLayout* LayoutBlock(const Doc& d, const Typography& t, uint32_t index, floa
     }
     case BK_HR: bl->height = 4.f; break;
     case BK_TABLE:
-        bl->table = LayoutTable(d, t, d.tables[b.aux], w);
+        bl->table = LayoutTable(d, t, d.tables[b.aux], w, fitPage);
         bl->height = bl->table->height;
         bl->natural = bl->table->width;
         break;

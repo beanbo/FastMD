@@ -123,19 +123,27 @@ int HomeItemAt(float x, float y) {
     return k >= 0 && k < (int)g.recentShown.size() && y - g_listTop - k * kItemH < kItemH - 4.f ? k : -1;
 }
 
-void HomeOpen(int k) {
-    if (k < 0 || k >= (int)g.recentShown.size()) return;
-    std::wstring path = g.recentAll[g.recentShown[k]].path;
-    DWORD a = GetFileAttributesW(path.c_str());
-    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY)) {  // gone: drop it from the list
+void OpenRecentFile(size_t index) {
+    if (index >= g.recentAll.size()) return;
+    std::wstring path = g.recentAll[index].path;
+    DWORD attrs = GetFileAttributesW(path.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        DWORD error = GetLastError();
         ShowToast(Tr(S_FILE_NOT_FOUND) + FileNameOf(path), 2500);
-        PositionsRemove(path);
-        g.recentAll.erase(g.recentAll.begin() + g.recentShown[k]);
-        HomeRebuild();
+        if (attrs != INVALID_FILE_ATTRIBUTES || error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            PositionsRemove(path);
+            g.recentAll.erase(g.recentAll.begin() + index);
+            HomeRebuild();
+        }
         Invalidate();
         return;
     }
-    OpenDocument(path, false, 0, true);
+    if (TocOverlayOpen()) TocSetOpen(false);
+    OpenDocument(path, !g.path.empty(), 0, true);
+}
+
+void HomeOpen(int k) {
+    if (k >= 0 && (size_t)k < g.recentShown.size()) OpenRecentFile(g.recentShown[k]);
 }
 
 bool HomeKey(WPARAM vk) {

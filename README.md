@@ -4,7 +4,7 @@ English · [Русский](README.ru.md)
 
 **A lightning-fast Markdown reader for Windows.** About 65 ms pass between launching it and a rendered document on screen. An untuned empty Win32 window takes longer than that to open.
 
-*C++20, Win32, DirectWrite, md4c. The interface speaks English and Russian; the rest of the documentation is in Russian.*
+*C++20, Win32, DirectWrite, md4c. The interface supports English, Russian and Simplified Chinese.*
 
 ![FastMD 0.2: table of contents, code, lists](docs/img/fastmd-0.2-light.png)
 
@@ -37,7 +37,7 @@ The techniques that matter:
 - the first frame is drawn on the CPU (DirectWrite → GDI DIB), because a GPU device created before the first frame would have cost +150–250 ms;
 - only the first screen is laid out at first, the rest is done in the background after the first frame;
 - one small exe (~1.4 MB with edit mode), static CRT, no runtimes;
-- when the window is first shown, IME initialization on the UI thread and the open animation are both off; the search box, which needs IME, lives on a thread of its own, and the text services that switch the keyboard layout start right after the first frame.
+- the window opens without animation. The document accepts IME input by default. For reading-only workloads, `--no-ime` skips IME initialization on the main thread.
 
 ### When a launch takes longer than usual
 
@@ -60,8 +60,8 @@ To be rid of it entirely, add the program's folder to the antivirus exclusions. 
   - a table of contents that follows the current section (Ctrl+Shift+O);
   - wide code and tables scroll sideways (Shift+wheel, touchpad);
   - column width from narrow to full (Ctrl+Alt+← / →);
-  - the Sitka book font, and a text size;
-  - GitHub light and dark themes, Mica, the Windows high-contrast theme.
+  - Segoe UI, Sitka or Microsoft YaHei and adjustable text size,
+  - GitHub light and dark, Elegant (Ele), Nord (Nor) and Gruvbox (Warm) palettes, Mica and Windows high contrast.
 - **Working with text:**
   - selection by mouse and by keyboard (Shift+arrows, by word, to the ends of the line and of the document);
   - copying with formatting (HTML and RTF) and as Markdown source (Ctrl+Shift+C);
@@ -80,7 +80,7 @@ To be rid of it entirely, add the program's folder to the antivirus exclusions. 
   - a per-user installer, no administrator rights, and an update check once a day (which can be turned off);
   - live reload when the file changes;
   - "Open in editor" with an editor of your choice;
-  - a settings window, interface in Russian and English;
+  - settings in English, Russian and Simplified Chinese,
   - screen reader support: the document, and movement by word, line, paragraph and heading.
 
   A 3.7 MB document shows its first screen in the same ~66 ms.
@@ -97,7 +97,7 @@ FastMD edits a document where it shows it: the page keeps its look, with no swit
 - **What is written.** Only the part of the file that changed is rewritten, in place: the encoding (UTF-8 with or without a BOM, UTF-16 LE, the ANSI code page), the BOM, the line ends and every byte outside the edit stay as they were. A file of pure ASCII counts as UTF-8 without a BOM, so the first non-ASCII character typed into it makes it UTF-8. A character the file's code page cannot hold is not written: a strip offers to save the file as UTF-8 or to remove the character. A file that could not be written back exactly (binary, UTF-16 BE, text that does not decode cleanly) is not opened for editing.
 - **When the file changes elsewhere.** With nothing unsaved, the new version is taken in (Ctrl+Z brings yours back); with unsaved edits, a strip asks whether to load the version on disk or to overwrite it. A read-only file can be edited and saved under another name. One file is edited in one FastMD window at a time.
 - **Recovery.** Before a save overwrites anything, the bytes it replaces are copied to `%LOCALAPPDATA%\FastMD\recovery`, and the copy is deleted once the save has gone through. While edits cannot be saved (autosave off, a conflict, a read-only or missing file), a journal of them is written to the same folder 3 s after the last change. If a save was cut short, or edits were left in the journal, the next open of the file shows a strip: open the copy (it goes to `%LOCALAPPDATA%\FastMD\copies`), restore it, or delete it (to the Recycle Bin). Recovery files older than 14 days are removed. For a file encrypted with EFS they are encrypted too; a BitLocker To Go or VeraCrypt volume cannot be told apart, so the recovery files of a document there lie unencrypted in your profile.
-- **Limits.** CJK input methods, the emoji panel (Win+.) and dictation do not type into the page itself: the window starts without IME, for speed. Latin, Cyrillic, dead keys, AltGr and switching the keyboard layout work, and all of them work in the source editors of formulas and diagrams. The Explorer preview pane and thumbnails stay read-only.
+- **Source editing.** Ctrl+/ switches between rendered Markdown and its source. Ctrl+\ opens recent files in the sidebar. Drag a table divider in the rendered editor to adjust its width for the session. Explorer previews and thumbnails are read-only.
 
 ## Privacy
 

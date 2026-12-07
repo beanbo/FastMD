@@ -51,6 +51,7 @@ struct Table {
     uint32_t cols, rows;     // rows include the header row (row 0)
     uint32_t cellOff;        // Doc::cells[cellOff + r*cols + c]
     uint32_t alignOff;       // Doc::aligns[alignOff + c]: 0 default, 1 left, 2 center, 3 right
+    std::vector<float> colWidths;  // session-only widths of this table in screen layout, in DIP
 };
 // Decoded pixels never change once they are published: every Image that shows the same picture points at one Pixels,
 // and a worker that reads them (the scaler) holds its own reference, so replacing a picture on the UI thread can never

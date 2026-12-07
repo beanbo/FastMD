@@ -37,8 +37,8 @@ std::wstring EditorLabel() {
 
 std::vector<std::wstring> Options(int row) {
     switch (row) {
-    case ROW_THEME: return {Tr(S_THEME_SYSTEM), Tr(S_THEME_LIGHT), Tr(S_THEME_DARK)};
-    case ROW_FONT: return {Tr(S_FONT_SEGOE), Tr(S_FONT_SITKA)};
+    case ROW_THEME: return {Tr(S_THEME_SYSTEM), Tr(S_THEME_LIGHT), Tr(S_THEME_DARK), Tr(S_THEME_ELEGANT), Tr(S_THEME_NORD), Tr(S_THEME_WARM)};
+    case ROW_FONT: return {Tr(S_FONT_SEGOE), Tr(S_FONT_SITKA), Tr(S_FONT_YAHEI)};
     case ROW_SIZE: {
         std::vector<std::wstring> v;
         for (int s : kSizes) v.push_back(std::to_wstring(s));
@@ -47,7 +47,7 @@ std::vector<std::wstring> Options(int row) {
     case ROW_COLUMN: return {Tr(S_COL_NARROW), Tr(S_COL_NORMAL), Tr(S_COL_WIDE), Tr(S_COL_FULL)};
     case ROW_WRAP: case ROW_SMOOTH: case ROW_UPDATE: case ROW_AUTOSAVE: return {Tr(S_OFF), Tr(S_ON)};
     case ROW_REMOTE: return {Tr(S_REMOTE_ALWAYS), Tr(S_REMOTE_ASK), Tr(S_REMOTE_NEVER)};
-    case ROW_LANG: return {Tr(S_LANG_SYSTEM), L"Русский", L"English"};
+    case ROW_LANG: return {Tr(S_LANG_SYSTEM), L"Русский", L"English", L"中文"};
     default: return {};
     }
 }
@@ -106,18 +106,20 @@ void Segmented(int row, float x, float y) {
     float total = 0;
     for (auto& o : opts) {
         ls.push_back(Layout(o, 400.f));
-        total += (ls.back() ? TextW(ls.back()) : 20.f) + 26.f;
+        total += ls.back() ? TextW(ls.back()) : 20.f;
     }
+    const float pad = std::clamp((kW - x - 12.f - total) / (2.f * opts.size()), 2.f, 13.f);
+    total += 2.f * pad * opts.size();
     g_cv->FillRoundRect(x, y, x + total, y + kCtlH, 6.f, P_PANEL);
     g_cv->StrokeRoundRect(x, y, x + total, y + kCtlH, 6.f, 1.f, P_BORDER);
     float xx = x;
     for (size_t k = 0; k < opts.size(); k++) {
-        float w = (ls[k] ? TextW(ls[k]) : 20.f) + 26.f;
+        float w = (ls[k] ? TextW(ls[k]) : 20.f) + 2.f * pad;
         int id = row * 100 + (int)k;
         if ((int)k == sel) g_cv->FillRoundRect(xx + 2.f, y + 2.f, xx + w - 2.f, y + kCtlH - 2.f, 5.f, P_ACCENT);
         else if (g_hot == id) g_cv->FillRoundRect(xx + 2.f, y + 2.f, xx + w - 2.f, y + kCtlH - 2.f, 5.f, P_HOVER);
         if (ls[k]) {
-            TextMid(ls[k], xx + 13.f, y, kCtlH, (int)k == sel ? P_ONACCENT : P_TEXT);
+            TextMid(ls[k], xx + pad, y, kCtlH, (int)k == sel ? P_ONACCENT : P_TEXT);
             ls[k]->Release();
         }
         g_hits.push_back(Hit{xx, y, xx + w, y + kCtlH, id});

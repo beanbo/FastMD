@@ -17,16 +17,22 @@ bool OpenClipboardRetry() {
     return false;
 }
 
-void CopyToClipboard(const std::wstring& text) {
-    if (text.empty() || !OpenClipboardRetry()) return;
-    EmptyClipboard();
-    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-        memcpy(GlobalLock(h), text.c_str(), bytes);
+bool CopyToClipboard(const std::wstring& text) {
+    if (text.empty()) return false;
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!h) return false;
+    bool ok = false;
+    if (void* data = GlobalLock(h)) {
+        memcpy(data, text.c_str(), bytes);
         GlobalUnlock(h);
-        if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h);
+        if (OpenClipboardRetry()) {
+            ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, h);
+            CloseClipboard();
+        }
     }
-    CloseClipboard();
+    if (!ok) GlobalFree(h);
+    return ok;
 }
 
 static const Pixels* DecodedImage(uint32_t bi, Image** entry) {

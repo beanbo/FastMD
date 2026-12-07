@@ -21,7 +21,7 @@ enum StrId : uint16_t {
     // outline
     S_TOC_TITLE, S_TOC_EMPTY, S_TOC_BUTTON_TIP,
     // settings window
-    S_SETTINGS_TITLE, S_SETTINGS_BUTTON_TIP, S_SET_THEME, S_SET_FONT, S_FONT_SEGOE, S_FONT_SITKA, S_SET_SIZE, S_SET_COLUMN, S_SET_WRAP, S_OFF,
+    S_SETTINGS_TITLE, S_SETTINGS_BUTTON_TIP, S_SET_THEME, S_SET_FONT, S_FONT_SEGOE, S_FONT_SITKA, S_FONT_YAHEI, S_SET_SIZE, S_SET_COLUMN, S_SET_WRAP, S_OFF,
     S_ON, S_SET_SMOOTH, S_SET_EDITOR, S_EDITOR_SYSTEM, S_EDITOR_NOTEPAD, S_EDITOR_OTHER, S_SET_LANGUAGE, S_LANG_SYSTEM,
     S_SET_ASSOC, S_SET_ASSOC_BTN, S_SET_ABOUT,
     S_SET_REMOTE, S_REMOTE_ALWAYS, S_REMOTE_ASK, S_REMOTE_NEVER, S_MENU_LOAD_REMOTE, S_REMOTE_BLOCKED,
@@ -79,10 +79,14 @@ enum StrId : uint16_t {
     S_ED_MENU_REMOVE_LINK, S_ED_MENU_EDIT_SOURCE, S_FILTER_IMG,
     // Phase 4: why a button is greyed in a task item (a heading or a quote cannot start after its box)
     S_ED_NA_TASK_FMT,
+    // ColaMD themes imported into the settings' Theme row
+    S_THEME_ELEGANT, S_THEME_NORD, S_THEME_WARM,
+    // sidebar tabs (recent files / outline)
+    S_SIDEBAR_FILES, S_SIDEBAR_OUTLINE, S_SIDEBAR_NO_RECENT,
     S_COUNT
 };
 
-enum UiLang : uint8_t { UL_RU = 0, UL_EN = 1 };
+enum UiLang : uint8_t { UL_RU = 0, UL_EN = 1, UL_ZH = 2 };
 
 void SetUiLanguage(UiLang l);
 UiLang UiLanguage();

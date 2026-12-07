@@ -8,7 +8,7 @@ App g;
 float Scale() { return g.dpi / 96.f * g.cfg.zoom; }
 float ViewW() { return g.pxW / Scale(); }
 float ViewH() { return g.pxH / Scale(); }
-float MaxScroll() { return std::max(0.f, g.docH - ViewH()); }
+float MaxScroll() { return std::max(0.f, DisplayDocHeight() - ViewH()); }
 float DocLeft() { return TocDocked() ? TocPanelW() : 0.f; }
 float DocW() { return std::max(1.f, ViewW() - DocLeft()); }
 
@@ -137,7 +137,7 @@ void InitGeometry() {
 BlockLayout* EnsureLayout(uint32_t i) {
     if (!g.cache[i]) {
         const Block& b = g.doc.blocks[i];
-        g.cache[i] = LayoutBlock(g.doc, g.typo, i, LayoutWidthFor(b, g.textW, g.wideW));
+        g.cache[i] = LayoutBlock(g.doc, g.typo, i, LayoutWidthFor(b, g.textW, g.wideW), g.fitWide);
         g.cachedCount++;
         g.H[i] = g.cache[i]->height;
         g.known[i] = 1;
@@ -188,7 +188,7 @@ void TrimCache() {
 }
 
 void WithAnchor(void (*fn)()) {
-    bool has = !g.doc.blocks.empty();
+    bool has = !g.sourceView && !g.doc.blocks.empty();
     uint32_t a = has ? std::min<uint32_t>(FirstVisible(g.scrollY), (uint32_t)g.doc.blocks.size() - 1) : 0;
     float off = has ? g.scrollY - g.Y[a] : 0;
     float toff = g.targetY - g.scrollY;
@@ -297,6 +297,58 @@ int HScrollBlockAt(float px, float py, bool* onBar) {
     return -1;
 }
 
+// A table's column divider under the point (edit mode only). The divider is the border itself, with a 4 DIP grab
+// zone; the last column's right border is included so a table can be widened past its natural width.
+int TableDividerAt(float px, float py, uint32_t* col) {
+    *col = 0;
+    if (!g.editing || g.sourceView || g.path.empty() || g.doc.blocks.empty()) return -1;
+    float docY = py + g.scrollY;
+    for (uint32_t k = FirstVisible(docY); k < g.doc.blocks.size(); k++) {
+        const Block& b = g.doc.blocks[k];
+        if (g.Y[k] > docY + 1) break;
+        if (docY < g.Y[k] - 1 || docY >= g.Y[k] + g.H[k] || b.kind != BK_TABLE ||
+            b.aux >= g.doc.tables.size())
+            continue;
+        BlockLayout* L = EnsureLayout(k);
+        if (!L || !L->table) continue;
+        float bx, bw;
+        BlockBox(k, &bx, &bw);
+        float maxW = TableMaxW(bx);
+        if (px < bx - 4 || px > bx + maxW + 4) continue;
+        float x0 = bx - HScrollOf(k), xx = x0;
+        const Table& t = g.doc.tables[b.aux];
+        for (uint32_t c = 0; c < t.cols; c++) {
+            xx += L->table->colW[c];
+            if (std::fabs(px - xx) <= 4.f && xx >= bx - 1 && xx <= bx + maxW + 1) {
+                *col = c;
+                return (int)k;
+            }
+        }
+    }
+    return -1;
+}
+
+#ifndef FASTMD_PREVIEW_DLL
+void TableWidthChanged(uint32_t block, std::vector<float> widths) {
+    // MeasureThread reads the document, including the table's column widths, until its job ends.
+    // Invalidate only this table and install its exact height before another job can be queued.
+    if (g.jobsPending) JoinDocReaders();
+    g.doc.tables[g.doc.blocks[block].aux].colWidths = std::move(widths);
+    if (g.cache[block]) {
+        delete g.cache[block];
+        g.cache[block] = nullptr;
+        g.cachedCount--;
+    }
+    EnsureLayout(block);
+    RecomputeY();
+    HScrollSet(block, HScrollOf(block));
+    g.hxSerial++;
+    g.offscreenValid = false;
+    Invalidate();
+}
+
+#endif
+
 static void DrawHScrollBar(uint32_t i) {
     bool flash = (int)i == g.hbarFlash && GetTickCount() < g.hbarFlashUntil;
     if ((int)i != g.hoverHBlock && (int)i != g.dragHBlock && !flash) return;
@@ -309,7 +361,7 @@ static void DrawHScrollBar(uint32_t i) {
 // ------------------------------------------------------------------------------------------------ highlight ranges
 static uint32_t SelMin() { return std::min(g.selAnchor, g.selFocus); }
 static uint32_t SelMax() { return std::max(g.selAnchor, g.selFocus); }
-bool HasSelection() { return g.selAnchor != g.selFocus; }
+bool HasSelection() { return g.sourceView ? g.srcAnchor != g.srcCaret : g.selAnchor != g.selFocus; }
 bool PosInSelection(uint32_t pos) { return HasSelection() && pos >= SelMin() && pos < SelMax(); }
 
 // hit-test rectangles of [s, e) inside a layout that starts at text offset textOff
@@ -358,7 +410,9 @@ static void DrawHighlights(IDWriteTextLayout* tl, uint32_t textOff, uint32_t tex
         }
     }
     if (HasSelection()) {
-        uint32_t s = std::max(SelMin(), textOff), e = std::min(SelMax(), end);
+        uint32_t lo = g.sourceView ? std::min(g.srcAnchor, g.srcCaret) : SelMin();
+        uint32_t hi = g.sourceView ? std::max(g.srcAnchor, g.srcCaret) : SelMax();
+        uint32_t s = std::max(lo, textOff), e = std::min(hi, end);
         if (s < e) FillTextRange(tl, textOff, s, e, x, y, P_SELECTION);
     }
 }
@@ -478,11 +532,16 @@ static void DrawTable(uint32_t i, const Block& b, BlockLayout* L, float x, float
     float x0 = x - HScrollOf(i);  // content origin (scrolled)
     float right = x0 + tl->width;
     if (clip) g.canvas->PushClip(x, y, x + maxW, y + tl->height);
+    // In the imported ColaMD themes P_ZEBRA is --table-header-bg (see theme.cpp), not a data-row stripe.
+    // The standard palettes keep their alternating body rows, including in printed pages and thumbnails.
+    bool colaHeaderPalette = !g.fitWide && !PaletteIsHighContrast() &&
+                             (g.cfg.theme == TM_ELEGANT || g.cfg.theme == TM_NORD || g.cfg.theme == TM_WARM);
     float yy = y;
     for (uint32_t r = 0; r < t.rows; r++) {
         float rh = tl->rowH[r];
         if (yy > ViewH() + 1 || yy + rh < -1) { yy += rh; continue; }
-        if (r >= 2 && (r % 2) == 0) g.canvas->FillRect(x0, yy, right, yy + rh, P_ZEBRA);
+        if (colaHeaderPalette && r == 0) g.canvas->FillRect(x0, yy, right, yy + rh, P_ZEBRA);
+        else if (!colaHeaderPalette && r >= 2 && (r % 2) == 0) g.canvas->FillRect(x0, yy, right, yy + rh, P_ZEBRA);
         g.canvas->FillRect(x0, yy, right, yy + 1, P_BORDER);
         float xx = x0;
         for (uint32_t c = 0; c < t.cols; c++) {
@@ -526,6 +585,14 @@ static void DrawTable(uint32_t i, const Block& b, BlockLayout* L, float x, float
     float xx = x0;
     for (uint32_t c = 0; c <= t.cols; c++) {
         g.canvas->FillRect(xx, y, xx + 1, y + tl->height, P_BORDER);
+        bool grip = g.editing && !g.sourceView && c > 0 &&
+                    (((int)i == g.hoverTableBlock && g.hoverTableCol == c - 1) ||
+                     ((int)i == g.dragTableBlock && g.dragTableCol == c - 1));
+        if (grip) {
+            g.canvas->FillRect(xx - 1, y, xx + 2, y + tl->height, P_ACCENT);
+            float mid = y + std::min(tl->height * 0.5f, 26.f);
+            g.canvas->FillRect(xx - 3, mid - 6, xx + 4, mid + 6, P_ACCENT);
+        }
         if (c < t.cols) xx += tl->colW[c];
     }
     if (clip) g.canvas->PopClip();
@@ -759,11 +826,12 @@ float DrawPill(const std::wstring& s, float cx, float y, bool centered, bool mea
 
 static void DrawScrollbar() {
     float vh = ViewH(), vw = ViewW();
-    if (g.docH <= vh + 1) return;
+    const float docH = DisplayDocHeight();
+    if (docH <= vh + 1) return;
     float trackT = ScrollTrackTop(), trackB = vh - 2, trackH = trackB - trackT;
-    float th = std::max(32.f, trackH * vh / g.docH);
+    float th = std::max(32.f, trackH * vh / docH);
     float ty = trackT + (trackH - th) * (g.scrollY / MaxScroll());
-    if (g.findOpen && !g.matches.empty()) DrawFindMarks(vw - 12.f, vw - 2.f);
+    if (!g.sourceView && g.findOpen && !g.matches.empty()) DrawFindMarks(vw - 12.f, vw - 2.f);
     bool hot = g.draggingThumb || g.hotScroll;
     float w = hot ? 8.f : 5.f;
     g.canvas->FillRoundRect(vw - w - 3, ty, vw - 3, ty + th, w * 0.5f, hot ? P_SCROLL_HOT : P_SCROLL);
@@ -1040,7 +1108,8 @@ struct FrameKey {
     float scrollY = 0, textW = 0, wideW = 0, docH = 0, viewW = 0, viewH = 0, scale = 0, docLeft = 0;
     uint32_t selA = 0, selB = 0, caret = 0;
     int hoverLink = 0, hoverCode = 0, hoverHBlock = 0, hbarFlash = 0, focusLink = 0, dragHBlock = 0, tocHover = 0,
-        curMatch = 0, findHot = 0, recentHover = 0, hoverHeading = 0, hoverTask = 0;
+        curMatch = 0, findHot = 0, recentHover = 0, hoverHeading = 0, hoverTask = 0, hoverTableBlock = 0,
+        hoverTableCol = 0, dragTableBlock = 0;
     size_t matches = 0;
     bool hoverCopyBtn = false, hotHBar = false, hotScroll = false, dark = false, selecting = false, tocBtnHot = false,
          settingsBtnHot = false, draggingThumb = false, home = false, overText = false;
@@ -1088,6 +1157,9 @@ FrameKey CurrentKey() {
     k.recentHover = g.recentHover;
     k.hoverHeading = g.hoverHeading;
     k.hoverTask = g.hoverTask;
+    k.hoverTableBlock = g.hoverTableBlock;
+    k.hoverTableCol = (int)g.hoverTableCol;
+    k.dragTableBlock = g.dragTableBlock;
     k.matches = g.matches.size();
     k.hoverCopyBtn = g.hoverCopyBtn;
     k.hotHBar = g.hotHBar;
@@ -1150,15 +1222,135 @@ bool ScrollFrame(const FrameKey& k) {
 
 void ForceFullRedraw() { g_lastValid = false; }
 
+// Each line starts after one logical line end (CRLF, LF or CR). The final empty line owns the EOF caret.
+void SourceIndexLines() {
+    g.sourceLines.clear();
+    g.sourceLines.push_back(0);
+    for (uint32_t i = 0; i < g.src.size(); i++) {
+        if (g.src[i] != L'\r' && g.src[i] != L'\n') continue;
+        if (g.src[i] == L'\r' && i + 1 < g.src.size() && g.src[i + 1] == L'\n') i++;
+        g.sourceLines.push_back(i + 1);
+    }
+}
+
+size_t SourceRow(uint32_t offset) {
+    return (size_t)(std::upper_bound(g.sourceLines.begin(), g.sourceLines.end(), offset) - g.sourceLines.begin() - 1);
+}
+
+uint32_t SourceLineEnd(size_t row) {
+    if (row + 1 == g.sourceLines.size()) return (uint32_t)g.src.size();
+    uint32_t end = g.sourceLines[row + 1] - 1;
+    if (g.src[end] == L'\n' && end > g.sourceLines[row] && g.src[end - 1] == L'\r') end--;
+    return end;
+}
+
+static float SourceTop() { return Metrics::kPadTop + EditInset() + g.stripH; }
+static float SourceLeft() { return DocLeft() + Metrics::kPadX - g.sourceX; }
+static float SourceLineH() { return std::max(1.f, g.typo.lineH[R_CODE]); }
+
+float DisplayDocHeight() {
+    if (!g.sourceView) return g.docH;
+    return SourceTop() + g.sourceLines.size() * SourceLineH() + Metrics::kPadBottom;
+}
+
+static IDWriteTextLayout* SourceLayout(size_t row) {
+    const uint32_t start = g.sourceLines[row];
+    IDWriteTextLayout* layout = nullptr;
+    if (FAILED(g.dwf->CreateTextLayout(g.src.data() + start, SourceLineEnd(row) - start, g.typo.fmt[R_CODE],
+                                       std::max(1.f, DocW()), SourceLineH(), &layout))) return nullptr;
+    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    return layout;
+}
+
+uint32_t SourceOffsetAt(float x, float y) {
+    const float line = std::floor((y + g.scrollY - SourceTop()) / SourceLineH());
+    const size_t row = (size_t)std::clamp(line, 0.f, (float)(g.sourceLines.size() - 1));
+    uint32_t offset = g.sourceLines[row];
+    if (IDWriteTextLayout* layout = SourceLayout(row)) {
+        DWRITE_HIT_TEST_METRICS hit{};
+        BOOL trailing, inside;
+        if (SUCCEEDED(layout->HitTestPoint(x - SourceLeft(), SourceLineH() * 0.5f, &trailing, &inside, &hit)))
+            offset += hit.textPosition + (trailing ? hit.length : 0);
+        layout->Release();
+    }
+    return std::min(offset, SourceLineEnd(row));
+}
+
+static bool SourcePoint(uint32_t offset, float* x, float* y, float* h) {
+    if (!g.sourceView || g.sourceLines.empty()) return false;
+    const size_t row = SourceRow(offset);
+    *x = SourceLeft();
+    *h = SourceLineH();
+    *y = SourceTop() + row * *h - g.scrollY;
+    if (IDWriteTextLayout* layout = SourceLayout(row)) {
+        FLOAT hitX, hitY;
+        DWRITE_HIT_TEST_METRICS hit{};
+        uint32_t col = std::min(offset, SourceLineEnd(row)) - g.sourceLines[row];
+        if (SUCCEEDED(layout->HitTestTextPosition(col, FALSE, &hitX, &hitY, &hit))) *x += hitX;
+        layout->Release();
+    }
+    return true;
+}
+
+bool SourceRect(float* x, float* y, float* h) { return SourcePoint(g.srcCaret, x, y, h); }
+
+void SourceRevealPosition(uint32_t offset) {
+    float x, y, h;
+    if (!SourcePoint(offset, &x, &y, &h)) return;
+    const float left = DocLeft() + Metrics::kPadX, right = std::max(left, ViewW() - Metrics::kPadX);
+    g.sourceX = std::max(0.f, g.sourceX + x - std::clamp(x, left, right));
+    const float top = EditRevealTop(), bottom = std::max(top, ViewH() - h - 24.f);
+    const float target = std::clamp(g.scrollY + y - std::clamp(y, top, bottom), 0.f, MaxScroll());
+    if (target != g.scrollY || g.animating) ScrollTo(target, false);
+}
+
+void SourceRevealCaret() { SourceRevealPosition(g.srcCaret); }
+
+static void DrawSourceView() {
+    const float h = SourceLineH(), top = SourceTop() - g.scrollY, left = SourceLeft();
+    const size_t first = (size_t)std::max(0.f, std::floor(-top / h));
+    const uint32_t a = std::min(g.srcAnchor, g.srcCaret), b = std::max(g.srcAnchor, g.srcCaret);
+    g.canvas->PushClip(DocLeft(), 0, ViewW() - 12.f, ViewH());
+    for (size_t row = first; row < g.sourceLines.size(); row++) {
+        float y = top + row * h;
+        if (y >= ViewH()) break;
+        if (IDWriteTextLayout* layout = SourceLayout(row)) {
+            uint32_t start = g.sourceLines[row], end = SourceLineEnd(row);
+            DrawHighlights(layout, start, end - start, left, y);
+            if (a <= end && b > end) {
+                DWRITE_TEXT_METRICS m{};
+                layout->GetMetrics(&m);
+                float x = left + m.widthIncludingTrailingWhitespace;
+                g.canvas->FillRect(x, y, x + 4.f, y + h, P_SELECTION);
+            }
+            g.canvas->Text(layout, left, y, P_TEXT);
+            layout->Release();
+        }
+    }
+    float x, y, height;
+    if (g.caretVisible && SourceRect(&x, &y, &height) && y + height > 0 && y < ViewH()) {
+        UINT width = 1;
+        SystemParametersInfoW(SPI_GETCARETWIDTH, 0, &width, 0);
+        g.canvas->FillRect(x, y, x + std::max(2.f, width * g.dpi / 96.f) / Scale(), y + height, P_TEXT);
+    }
+    g.canvas->PopClip();
+}
+
+
 void Render() {
     TrimCache();
-    EnsureVisible();
+    if (!g.sourceView) EnsureVisible();
     float s = Scale();  // whole device pixels: a scrolled frame moves the picture by an exact number of them, so the
     if (s > 0) g.scrollY = std::round(g.scrollY * s) / s;  // text keeps the same pixel grid it was drawn on
     FrameKey k = CurrentKey();
     k.scrollY = g.scrollY;
     g.canvas->Begin();
-    if (ScrollFrame(k)) {
+    if (g.sourceView && !g.path.empty()) {
+        g.framesFull++;
+        g.canvas->Clear(P_BG);
+        DrawSourceView();
+        DrawChrome();
+    } else if (ScrollFrame(k)) {
         g.framesPartial++;
     } else {
         g.framesFull++;
@@ -1686,6 +1878,10 @@ std::wstring BlockPlainText(uint32_t i) {
 }
 
 std::wstring SelectionText() {
+    if (g.sourceView) {
+        const uint32_t lo = std::min(g.srcAnchor, g.srcCaret), hi = std::max(g.srcAnchor, g.srcCaret);
+        return g.src.substr(lo, hi - lo);
+    }
     std::wstring out;
     if (!HasSelection()) return out;
     uint32_t s = SelMin(), e = SelMax();
@@ -1739,6 +1935,10 @@ int HeadingBlockBySlug(const std::wstring& slug) {
 
 void ScrollToBlock(uint32_t i, bool animate) {
     if (i >= g.doc.blocks.size()) return;
+    if (g.sourceView && i < g.doc.blockSrc.size()) {
+        SourceRevealPosition(g.doc.blockSrc[i].line);
+        return;
+    }
     // lay out the target neighbourhood so its position is exact relative to what will be drawn
     EnsureLayout(i);
     RecomputeY();

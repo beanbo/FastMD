@@ -80,7 +80,131 @@ const uint32_t kDark[] = {
     0xffa657,  // P_VAR
     0x7ee787,  // P_TAG
 };
-static_assert(std::size(kLight) == P_COUNT && std::size(kDark) == P_COUNT, "one colour per Pal");
+// ColaMD themes (themes/elegant.css, themes/nord.css), mapped onto FastMD's Pal slots.
+// 雅致 Elegant: warm paper, terracotta accents.
+const uint32_t kElegant[] = {
+    0x2c2c2c,  // P_DEFAULT (unused)
+    0x2c2c2c,  // P_TEXT       --text-color
+    0x6c6c6c,  // P_MUTED      --text-secondary
+    0xbc4424,  // P_LINK       --link-color
+    0xd8d3ce,  // P_BORDER     --border-color
+    0xe8e4df,  // P_CODEBG     --code-bg
+    0xe8e4df,  // P_INLINEBG
+    0xeae6e1,  // P_ZEBRA      --table-header-bg
+    0xc44b2b,  // P_ACCENT     --blockquote-border
+    0xffffff,  // P_ONACCENT
+    0xf0edea,  // P_BG         --bg-color
+    0xd8d3ce,  // P_SCROLL
+    0x6c6c6c,  // P_SCROLL_HOT
+    0xe8e4df,  // P_PLACEHOLDER
+    0xe7cdc4,  // P_SELECTION  rgba(196,75,43,.2) over #f0edea
+    0xf0d9a8,  // P_FIND       --highlight-bg
+    0xc44b2b,  // P_FIND_CUR
+    0xf0edea,  // P_OVERLAY_BG
+    0x2c2c2c,  // P_OVERLAY_TEXT
+    0xd8d3ce,  // P_OVERLAY_BORDER
+    0xe8e4df,  // P_PANEL
+    0xeae6e1,  // P_HOVER
+    0xeae6e1,  // P_CURRENT
+    0xc44b2b,  // P_MARK
+    0xbc4424,  // P_ALERT_NOTE
+    0x6c6c6c,  // P_ALERT_TIP
+    0xbc4424,  // P_ALERT_IMPORTANT
+    0x9a6700,  // P_ALERT_WARNING
+    0xc44b2b,  // P_ALERT_CAUTION
+    0xc44b2b,  // P_KEYWORD
+    0x6c6c6c,  // P_STRING
+    0x777777,  // P_COMMENT    --text-muted
+    0x8a5a2b,  // P_CONST
+    0x9a5b3c,  // P_FUNC
+    0x6c6c6c,  // P_TYPE
+    0x8a5a2b,  // P_VAR
+    0xc44b2b,  // P_TAG
+};
+// 极地 Nord: arctic night, cool blue-grays, frost-cyan links.
+const uint32_t kNord[] = {
+    0xd8dee9,  // P_DEFAULT (unused)
+    0xd8dee9,  // P_TEXT       --text-color
+    0xaebdd4,  // P_MUTED      --text-secondary
+    0x88c0d0,  // P_LINK       --link-color
+    0x3b4252,  // P_BORDER     --border-color
+    0x394551,  // P_CODEBG     rgba(136,192,208,.12) over #2e3440
+    0x394551,  // P_INLINEBG
+    0x3b4252,  // P_ZEBRA      --table-header-bg
+    0x81a1c1,  // P_ACCENT     --blockquote-border
+    0x2e3440,  // P_ONACCENT
+    0x2e3440,  // P_BG         --bg-color
+    0x3b4252,  // P_SCROLL
+    0x7d8ba1,  // P_SCROLL_HOT --text-muted
+    0x394551,  // P_PLACEHOLDER
+    0x40505d,  // P_SELECTION  rgba(136,192,208,.2) over #2e3440
+    0x5d5a53,  // P_FIND       rgba(235,203,139,.25) over #2e3440
+    0xebcb8b,  // P_FIND_CUR
+    0x2e3440,  // P_OVERLAY_BG
+    0xd8dee9,  // P_OVERLAY_TEXT
+    0x3b4252,  // P_OVERLAY_BORDER
+    0x262c37,  // P_PANEL      --code-block-bg
+    0x3b4252,  // P_HOVER
+    0x434c5e,  // P_CURRENT    nord2
+    0xebcb8b,  // P_MARK
+    0x88c0d0,  // P_ALERT_NOTE
+    0xa3be8c,  // P_ALERT_TIP
+    0xb48ead,  // P_ALERT_IMPORTANT
+    0xebcb8b,  // P_ALERT_WARNING
+    0xbf616a,  // P_ALERT_CAUTION
+    0x81a1c1,  // P_KEYWORD
+    0xa3be8c,  // P_STRING
+    0x7d8ba1,  // P_COMMENT
+    0x88c0d0,  // P_CONST
+    0x88c0d0,  // P_FUNC
+    0xebcb8b,  // P_TYPE
+    0xd8dee9,  // P_VAR
+    0xbf616a,  // P_TAG
+};
+// 暖木 Gruvbox (ColaMD themes/gruvbox.css): walnut dark, cream text, orange ember accents.
+// Same :root variable → Pal mapping as Elegant/Nord above.
+const uint32_t kWarm[] = {
+    0xebdbb2,  // P_DEFAULT (unused)
+    0xebdbb2,  // P_TEXT       --text-color
+    0xc5b5a5,  // P_MUTED      --text-secondary
+    0x83a598,  // P_LINK       --link-color
+    0x3c3836,  // P_BORDER     --border-color
+    0x32302f,  // P_CODEBG     rgba(235,219,178,.1) over #282828
+    0x32302f,  // P_INLINEBG
+    0x3c3836,  // P_ZEBRA      --table-header-bg
+    0xfe8019,  // P_ACCENT     --blockquote-border
+    0x282828,  // P_ONACCENT
+    0x282828,  // P_BG         --bg-color
+    0x3c3836,  // P_SCROLL
+    0x928374,  // P_SCROLL_HOT --text-muted
+    0x32302f,  // P_PLACEHOLDER
+    0x5a4526,  // P_SELECTION  rgba(254,128,25,.2) over #282828
+    0x6b5a20,  // P_FIND       rgba(250,189,47,.22) over #282828
+    0xfabd2f,  // P_FIND_CUR   --highlight accent
+    0x1d2021,  // P_OVERLAY_BG --code-block-bg
+    0xebdbb2,  // P_OVERLAY_TEXT
+    0x3c3836,  // P_OVERLAY_BORDER
+    0x1d2021,  // P_PANEL      --code-block-bg
+    0x3c3836,  // P_HOVER
+    0x504945,  // P_CURRENT    gruvbox gray
+    0xfe8019,  // P_MARK
+    0x83a598,  // P_ALERT_NOTE
+    0xb8bb26,  // P_ALERT_TIP  --inlinecode green
+    0xd3869b,  // P_ALERT_IMPORTANT gruvbox purple
+    0xfabd2f,  // P_ALERT_WARNING   gruvbox yellow
+    0xfb4934,  // P_ALERT_CAUTION   gruvbox red
+    0xfe8019,  // P_KEYWORD    --blockquote-border orange
+    0xb8bb26,  // P_STRING     --inlinecode green
+    0x928374,  // P_COMMENT    --text-muted
+    0xfabd2f,  // P_CONST      gruvbox yellow
+    0xfe8019,  // P_FUNC       gruvbox orange
+    0xebdbb2,  // P_TYPE       --heading colour
+    0xd3869b,  // P_VAR        gruvbox purple
+    0x83a598,  // P_TAG        --link-color
+};
+static_assert(std::size(kLight) == P_COUNT && std::size(kDark) == P_COUNT &&
+                  std::size(kElegant) == P_COUNT && std::size(kNord) == P_COUNT && std::size(kWarm) == P_COUNT,
+              "one colour per Pal");
 bool g_dark = false;
 uint32_t kHigh[P_COUNT];  // built from the system colours when Windows is in high contrast
 
@@ -131,6 +255,17 @@ void SetDarkPalette(bool dark) {
         return;
     }
     g_pal = dark ? kDark : kLight;
+}
+
+void SetTheme(ThemeMode mode) {
+    // SetDarkPalette keeps the high-contrast handling and sets g_dark (title bar, dark variants of images).
+    bool dark = mode == TM_DARK || mode == TM_NORD || mode == TM_WARM || (mode == TM_SYSTEM && SystemPrefersDark());
+    SetDarkPalette(dark);
+    if (!SystemHighContrast()) {
+        if (mode == TM_ELEGANT) g_pal = kElegant;
+        else if (mode == TM_NORD) g_pal = kNord;
+        else if (mode == TM_WARM) g_pal = kWarm;
+    }
 }
 
 bool PaletteIsHighContrast() { return g_pal == kHigh; }
