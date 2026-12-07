@@ -239,7 +239,7 @@ void OpenDocument(const std::wstring& path, bool pushHistory, float scrollY, boo
     std::wstring p = GetFullPathNameW(path.c_str(), MAX_PATH * 4, full, nullptr) ? std::wstring(full) : path;
     bool other = g.path.empty() || !SamePath(g.path, p);
     bool track = !BenchActive();
-    if (other && track && !g.path.empty() && !g.loadFailed) {  // leaving a document: remember where the reader was
+    if (other && track && !g.path.empty() && !g.untitled && !g.loadFailed) {  // leaving a document: remember where the reader was
         PosEntry e = CapturePosition();
         RememberPosition(e);
         SaveAsync(e, false);
@@ -274,6 +274,60 @@ void OpenDocument(const std::wstring& path, bool pushHistory, float scrollY, boo
         SaveAsync(touch, true);  // recently opened (start screen, positions of other windows stay intact)
         if (restorePosition && g.positionsLoaded) RestorePositionFor(g.path);
     }
+}
+
+// Ctrl+N: an empty in-memory document. g.path carries a virtual name so the whole app (drawing, edit engine,
+// scrollbars, toolbar) treats it as a real document; g.untitled is the one flag that keeps it off disk - no
+// LoadSource, no watcher, no recent-list entry, autosave redirected to the journal. The first Ctrl+S calls SaveAs(),
+// which writes the file and turns the virtual path into a real one (edit.cpp).
+void NewDocument() {
+    if (!g.ready || g.firstFrame) return;
+    // Leaving a document goes through the same save/discard question as any other leave (§10.8). An untitled
+    // document's flush fails on purpose and CanLeaveDocument raises the "save before leaving?" prompt.
+    if (!g.path.empty() && !CanLeaveDocument()) return;
+    StopWatcher();
+    JoinWorkers();
+    ResetViewState();
+
+    static uint64_t untitledSerial = 0;
+    g.path = std::wstring(L"未命名.md");
+    g.untitled = true;
+    g.src.clear();
+    g.loadFailed = false;
+    g.fullPending = false;
+    g.eol = L"\n";
+    // A valid in-memory baseline: empty text, UTF-8, no BOM. EditDirty() (src != disk.text) then tracks typed text
+    // as unsaved edits, undo/autosave/close questions all work unchanged. A sentinel identity keeps this journal
+    // apart from any real file's (WriteJournal names it by volume+index).
+    g.disk = DiskState();
+    g.disk.valid = true;
+    g.disk.text.clear();
+    g.disk.cp = CP_UTF8;
+    g.disk.volume = 0xFFFFFFFEu;
+    g.disk.index = ++untitledSerial;
+    CountEols(g.disk.text, g.disk);
+    g.fileTime = {};
+    g.fileSize = 0;
+
+    EditOnLoad();  // fresh undo/save/recovery state, as if a document had been loaded
+    g.doc = Doc();
+    g.doc.baseDir.clear();
+    ParseMarkdown(g.doc, g.src.data(), g.src.size());  // empty document: one empty paragraph
+    g.docSerial++;
+    UpdateColumns();
+    InitialLayout();
+    g.scrollY = g.targetY = 0.f;
+    g.animating = false;
+    g.userMoved = false;
+    g.offscreenValid = false;
+    SetWindowTextW(g.hwnd, WindowTitle().c_str());
+    if (g.findOpen && !g.findQuery.empty()) FindUpdate(false);
+    StartBackgroundWork();
+    UiaDocumentChanged();
+    // Enter edit mode at the first line. EditEnter's ReadForEntry is skipped below by the untitled branch.
+    if (!g.editing) EditEnter(ENTER_CARET);
+    g.caretOn = true;
+    Invalidate();
 }
 
 void ReloadDocument() {
@@ -1334,7 +1388,7 @@ static void SaveAsync(const PosEntry& e, bool keepPosition) {
 }
 
 void SaveReadingPosition() {  // window closing: synchronous, the process ends right after
-    if (g.path.empty() || g.loadFailed || BenchActive()) return;
+    if (g.path.empty() || g.untitled || g.loadFailed || BenchActive()) return;
     PosEntry e = CapturePosition();
     RememberPosition(e);
     PositionsSave(e, false);

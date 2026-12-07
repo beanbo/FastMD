@@ -81,7 +81,10 @@ const Pair kStr[] = {
     {L"Закрыть (Esc)", L"Close (Esc)", L"关闭 (Esc)"},
     // start screen
     {L"Откройте Markdown-файл", L"Open a Markdown file", L"打开 Markdown 文件"},
-    {L"Перетащите .md сюда или нажмите Ctrl+O", L"Drop a .md file here or press Ctrl+O", L"将 .md 文件拖到这里，或按 Ctrl+O"},
+    {L"Перетащите .md сюда или нажмите Ctrl+O", L"Drop a .md file here or press Ctrl+O", L"将.md 文件拖到这里，或按 Ctrl+O"},
+    {L"Ctrl + N — новый .md файл", L"Ctrl + N shortcut, new .md file", L"快捷键 Ctrl + N，新建md文件"},
+    {L"Ctrl + / — показать исходник", L"Ctrl + / shortcut, show source", L"快捷键 Ctrl + /，显示源码"},
+    {L"Ctrl + \\ — список слева", L"Ctrl + \\ shortcut, show the side list", L"快捷键 Ctrl + \\，显示左侧列表"},
     {L"Недавние документы", L"Recent documents", L"最近打开的文档"},
     {L"Поиск по названию", L"Search by name", L"按名称搜索"},
     {L"Ничего не найдено", L"Nothing found", L"没有找到内容"},

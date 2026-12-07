@@ -313,6 +313,7 @@ void Command(UINT id, UINT arg) {
     case CMD_UPDATE: UpdateInstall(true); break;
     case CMD_SELECT_ALL: SelectAll(); Invalidate(); break;
     case CMD_OPEN: OpenDialog(); break;
+    case CMD_NEW: NewDocument(); break;
     case CMD_RELOAD: ReloadDocument(); ShowToast(Tr(S_RELOADED), 700); break;
     case CMD_EDIT: OpenInEditor(); break;
     case CMD_FOLDER: ShowInFolder(); break;
@@ -1014,6 +1015,7 @@ bool KeyCommand(WPARAM vk, bool ctrl, bool shift, bool alt) {
         case 'A': if (!g.findOpen) { SelectAll(); Invalidate(); } return true;
         case 'F': FindOpen(); return true;
         case 'O': Command(shift ? CMD_TOC : CMD_OPEN); return true;
+        case 'N': Command(CMD_NEW); return true;   // Ctrl+N: new in-memory untitled document
         case 'E': OpenInEditor(); return true;
         case 'R': Command(CMD_RELOAD); return true;
         case 'P': Command(shift ? CMD_EXPORT_PDF : CMD_PRINT); return true;
@@ -1134,6 +1136,7 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
         return b < 0 ? -1 : (LRESULT)MAKELONG(b, c);
     }
     case Q_COLUMN: return g.cfg.column;
+    case Q_UNTITLED: return g.untitled ? 1 : 0;
     case Q_FONT_SET: return g.typo.fontSet;
     case Q_FONT_SIZE: return g.cfg.fontSize;
     case Q_WRAP: return g.cfg.wrapCode;
