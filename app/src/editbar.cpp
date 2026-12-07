@@ -181,7 +181,7 @@ int Level() {
     return g_level;
 }
 
-bool BarShown() { return g.barT > 0 && !g.firstFrame && !g.path.empty(); }
+bool BarShown() { return g.barT > 0 && !g.firstFrame && g.HasDocument(); }
 float BarTop() { return (g.barT - 1.f) * kBarH * U(); }  // slides down from above the window
 
 UINT g_pop = 0;  // the command whose popover is open (§2.4), 0 = none
@@ -597,7 +597,7 @@ void RunRow(int hot) {
 // ------------------------------------------------------------------------------------------------ the pencil (§2.1)
 // Reading mode's way into edit mode besides F2 and a double click: left of the gear, the same size and look.
 bool PencilRect(float* l, float* t, float* r, float* b) {
-    if (g.firstFrame || g.path.empty() || g.loadFailed || g.findOpen || g.editing || g.barT > 0 || BenchActive())
+    if (g.firstFrame || !g.HasDocument() || g.loadFailed || g.findOpen || g.editing || g.barT > 0 || BenchActive())
         return false;
     *r = ViewW() - 48.f;
     *l = *r - 30.f;

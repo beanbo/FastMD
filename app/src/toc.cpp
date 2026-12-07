@@ -112,7 +112,7 @@ void DrawFiles() {
 
 static int g_frozen = -1;  // while editing: whether the document had headings at entry (-1 = not frozen)
 
-bool TocAvailable() { return g_frozen >= 0 ? g_frozen != 0 : !g.path.empty() && !g.doc.headings.empty(); }
+bool TocAvailable() { return g_frozen >= 0 ? g_frozen != 0 : g.HasDocument() && !g.doc.headings.empty(); }
 // An edit that adds or removes the only heading must not dock or undock the panel under the reader: the column would
 // move and every layout go (§12.7, R21). Leaving lets it follow the headings again (EditExit's re-parse re-lays out).
 void TocFreeze(bool on) {
@@ -120,7 +120,7 @@ void TocFreeze(bool on) {
     if (on) g_frozen = TocAvailable() ? 1 : 0;
 }
 bool TocWideEnough() { return ViewW() >= kPanelW + kMinDocW + 2 * Metrics::kPadX; }
-bool TocDocked() { return Visible() && !g.path.empty() && TocWideEnough(); }
+bool TocDocked() { return Visible() && g.HasDocument() && TocWideEnough(); }
 // on screen over the text; "open" alone is not enough: with no headings (start screen, a document without them) the
 // panel is not drawn and must not swallow clicks or Esc
 bool TocOverlayOpen() { return Visible() && !TocDocked(); }

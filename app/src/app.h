@@ -210,8 +210,9 @@ struct App {
     int pxW = 0, pxH = 0;          // client size in pixels
 
     // ---- document
-    std::wstring path;             // "" = start screen (no document); "未命名.md" while untitled (in-memory, no disk file)
-    bool untitled = false;         // Ctrl+N document: virtual path, no file on disk, autosave goes to journal only
+    std::wstring path;             // absolute path of a file on disk, empty for home and unsaved drafts
+    bool untitled = false;
+    bool HasDocument() const { return untitled || !path.empty(); }
     std::wstring src;              // UTF-16 source (immutable while workers run)
     Doc doc;
     std::atomic<Doc*> fullDoc{nullptr};
@@ -568,6 +569,7 @@ void OnFileChanged();                // the watcher saw the file change: reload 
 HANDLE Spawn(LPTHREAD_START_ROUTINE fn, void* arg, int prio = THREAD_PRIORITY_NORMAL, SIZE_T stack = 0,
              WorkerKind kind = WK_OTHER);
 const TestSlow& TestSlowMs();        // FASTMD_TEST_SLOW, read once
+std::wstring DocumentName();
 std::wstring WindowTitle();
 void LoadPositionsAsync();           // after the first frame
 void OnPositionsLoaded(std::vector<PosEntry>* list);

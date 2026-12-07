@@ -170,7 +170,7 @@ bool PrintPages(HDC dc, const wchar_t* jobName, const wchar_t* outFile, int from
     di.lpszDocName = jobName;
     di.lpszOutput = outFile;
     bool started = StartDocW(dc, &di) > 0, ok = started;
-    std::wstring name = FileNameOf(g.path);
+    std::wstring name = DocumentName();
     for (int p = from; ok && p <= to; p++) {
         if (StartPage(dc) <= 0) { ok = false; break; }
         SetViewportOrgEx(dc, pg.mL, pg.mT + pg.headerDev, nullptr);
@@ -197,7 +197,7 @@ bool PrintPages(HDC dc, const wchar_t* jobName, const wchar_t* outFile, int from
 
 // Ctrl+P: the system dialog picks the printer, the paper and the pages.
 void PrintDocument() {
-    if (g.path.empty() || g.doc.blocks.empty()) return;
+    if (!g.HasDocument() || g.doc.blocks.empty()) return;
     // the dialog and the job (whose driver may show a dialog of its own in StartDocW, after the pages are cut): no
     // reload, no picture changes the model before the last page is out
     ModalScope modal;
@@ -212,7 +212,7 @@ void PrintDocument() {
     if (!PrintDlgW(&pd)) return;  // cancelled, or no printer at all
     int from = (pd.Flags & PD_PAGENUMS) ? pd.nFromPage : 1;
     int to = (pd.Flags & PD_PAGENUMS) ? pd.nToPage : 0;
-    std::wstring name = FileNameOf(g.path);
+    std::wstring name = DocumentName();
     bool ok = pd.hDC && PrintPages(pd.hDC, name.c_str(), nullptr, from, to);
     if (pd.hDC) DeleteDC(pd.hDC);
     if (pd.hDevMode) GlobalFree(pd.hDevMode);
@@ -222,7 +222,7 @@ void PrintDocument() {
 
 // "Экспорт в PDF": our own save dialog, then the same job through the PDF driver with the file name set up front.
 void ExportPdf() {
-    if (g.path.empty() || g.doc.blocks.empty()) return;
+    if (!g.HasDocument() || g.doc.blocks.empty()) return;
     ModalScope modal;  // the save dialog and the job, as PrintDocument
     std::wstring path = SavePdfDialog();
     if (path.empty()) return;
@@ -231,7 +231,7 @@ void ExportPdf() {
         ShowToast(Tr(S_PDF_NO_PRINTER), 2600);
         return;
     }
-    std::wstring name = FileNameOf(g.path);
+    std::wstring name = DocumentName();
     bool ok = PrintPages(dc, name.c_str(), path.c_str(), 1, 0);
     DeleteDC(dc);
     ShowToast(Tr(ok ? S_PDF_SAVED : S_PRINT_FAILED));

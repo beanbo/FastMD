@@ -468,7 +468,7 @@ struct DocumentProvider final : IRawElementProviderSimple, IRawElementProviderFr
             return S_OK;
         case UIA_NamePropertyId:
             value->vt = VT_BSTR;
-            value->bstrVal = Bstr(g.path.empty() ? L"FastMD" : FileNameOf(g.path));
+            value->bstrVal = Bstr(g.HasDocument() ? DocumentName() : L"FastMD");
             return S_OK;
         case UIA_IsContentElementPropertyId:
         case UIA_IsControlElementPropertyId:

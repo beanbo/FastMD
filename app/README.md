@@ -67,6 +67,7 @@ FastMD.exe file.md
 | Zoom | Ctrl+wheel, Ctrl + / Ctrl −, Ctrl+0 |
 | Back / forward | Alt+← / Alt+→, Backspace (not in edit mode, where it deletes), the side mouse buttons |
 | Open / refresh | Ctrl+O, dragging a file into the window / F5 or Ctrl+R (a change on disk refreshes by itself; in edit mode the edits are saved first) |
+| New document | Ctrl+N opens an empty draft. Ctrl+S chooses its filename. After an interruption, open FastMD without a file to recover a journaled draft. |
 | Edit | F2, a double click on the text, the pencil icon at the top right, or "Edit here" in the menu — see [Edit mode](#edit-mode) |
 | Open in an external editor | Ctrl+E (in edit mode the edits are saved first, then edit mode is left) |
 | Settings | Ctrl+, or the gear icon at the top right |

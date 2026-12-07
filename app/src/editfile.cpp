@@ -1142,21 +1142,25 @@ static bool ReadJournal(const std::wstring& file, JournalInfo& out) {
     return true;
 }
 
-std::vector<JournalInfo> FindJournals(const std::wstring& dir, uint32_t volume, uint64_t index, const std::wstring& path) {
+static std::vector<JournalInfo> FindMatchingJournals(const std::wstring& dir, const std::wstring& pattern,
+                                                    const std::wstring* path) {
     std::vector<JournalInfo> out;
     std::wstring d = dir;
     if (d.empty()) return out;
     if (d.back() != L'\\') d += L'\\';
-    wchar_t pat[64];
-    swprintf_s(pat, L"%08x-%016llx-*.unsaved", volume, (unsigned long long)index);
     WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileW((d + pat).c_str(), &fd);
+    HANDLE h = FindFirstFileW((d + pattern).c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return out;
     do {
         JournalInfo j;
         if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !ReadJournal(d + fd.cFileName, j)) continue;
-        if (CompareStringOrdinal(j.path.c_str(), (int)j.path.size(), path.c_str(), (int)path.size(), TRUE) != CSTR_EQUAL)
-            continue;
+        if (path) {
+            if (CompareStringOrdinal(j.path.c_str(), (int)j.path.size(), path->c_str(), (int)path->size(), TRUE) != CSTR_EQUAL) continue;
+        } else {
+            // Older drafts stored the Chinese display name. Real documents store an absolute path.
+            if (!j.path.empty() && j.path != L"未命名.md") continue;
+            if (j.pid == GetCurrentProcessId() && j.created == ProcessStart()) continue;
+        }
         if (LiveOtherWriter(j.pid, j.created)) continue;  // another window still edits it: its own business
         size_t k = out.size();  // newest first
         out.push_back(std::move(j));
@@ -1164,6 +1168,16 @@ std::vector<JournalInfo> FindJournals(const std::wstring& dir, uint32_t volume, 
     } while (FindNextFileW(h, &fd));
     FindClose(h);
     return out;
+}
+
+std::vector<JournalInfo> FindJournals(const std::wstring& dir, uint32_t volume, uint64_t index, const std::wstring& path) {
+    return FindMatchingJournals(dir, RecoveryPrefix(volume, index) + L"*.unsaved", &path);
+}
+
+std::vector<JournalInfo> FindDraftJournals(const std::wstring& dir) {
+    wchar_t pattern[32];
+    swprintf_s(pattern, L"%08x-*.unsaved", kDraftVolume);
+    return FindMatchingJournals(dir, pattern, nullptr);
 }
 
 std::wstring RecoveryPrefix(uint32_t volume, uint64_t index) {

@@ -23,58 +23,44 @@ void Centered(IDWriteTextLayout* L, float y, uint8_t pal) {
     L->Release();
 }
 
-// Width of a single text run in the bottom-hint font, with wrapping off so a narrow max width never folds it.
-static float HintWidth(const std::wstring& s, float* outH) {
-    IDWriteTextLayout* L = UiLayout(s, 100000.f);
-    if (!L) { if (outH) *outH = 16.f; return 0.f; }
-    L->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    DWRITE_TEXT_METRICS m{};
-    L->GetMetrics(&m);
-    float w = m.widthIncludingTrailingWhitespace;
-    L->Release();
-    if (outH) *outH = m.height;
-    return w;
-}
-
-// Two left-aligned hint rows. Column 1 starts at the recent-file list's left edge (left + 14), the same x as
-// the list item names; column 2 uses one shared x so both rows' right-hand shortcuts line up. The gap is derived
-// from the current font (L"汉" x 3), never a hardcoded pixel value. `top` is the first row's top; the second sits
-// 0.7 line-heights below. `boxLeft`/`colW` are the search box's edges: the panel behind the hints is exactly as
-// wide and uses the selected recent file's colour (P_CURRENT), so the four shortcuts read as one band.
-void DrawHints(float boxLeft, float colW, float top) {
-    const std::wstring l1 = Tr(S_EMPTY_HINT), r1 = Tr(S_EMPTY_HINT_NEW);
-    const std::wstring l2 = Tr(S_EMPTY_HINT_SRC), r2 = Tr(S_EMPTY_HINT_SIDE);
-    float lineH = 16.f, hanW = 0.f, probeH = 0.f;
-    hanW = HintWidth(L"\u6c49", &probeH);  // 汉
-    if (probeH > 0.f) lineH = probeH;
-    float gap = hanW * 3.0f;
-
-    // Same pill style as beanbo's edit-mode toasts (DrawPill in view.cpp): an 8px rounded outline with a
-    // P_OVERLAY_BG fill, not a solid band. Still spans the search box's full width.
-    const float pad = 8.f;
-    const float bottom = top + lineH * 2.5f + pad;
-    g.canvas->FillRoundRect(boxLeft, top - pad, boxLeft + colW, bottom, 8.f, P_OVERLAY_BG);
-    g.canvas->StrokeRoundRect(boxLeft, top - pad, boxLeft + colW, bottom, 8.f, 1.f, P_OVERLAY_BORDER);
-    float left = boxLeft + 14.f;
-
-    float w1l = HintWidth(l1, nullptr), w2l = HintWidth(l2, nullptr);
-    // One shared x for the second column: the widest left run + the 3-Han gap. Both "Ctrl+N" and "Ctrl+\"
-    // therefore start at the same x, and both rows start at `left` (the recent-file list's text left edge).
-    float col2 = left + std::max(w1l, w2l) + gap;
-    auto row = [&](const std::wstring& lt, const std::wstring& rt, float y) {
-        if (IDWriteTextLayout* a = UiLayout(lt, 100000.f)) {
-            a->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            g.canvas->Text(a, left, y, P_OVERLAY_TEXT);
-            a->Release();
+// Keep the shortcuts aligned in pairs while both columns fit. Measure wrapped text at its
+// final width so the panel also fits longer translations and larger UI fonts.
+void DrawHints(float left, float width, float top) {
+    constexpr float pad = 14.f, gap = 24.f, rowGap = 5.f;
+    float inner = width - 2 * pad;
+    if (inner <= 0) return;
+    const StrId ids[] = {S_EMPTY_HINT, S_EMPTY_HINT_NEW, S_EMPTY_HINT_SRC, S_EMPTY_HINT_SIDE};
+    IDWriteTextLayout* layouts[4]{};
+    float cols[2]{}, heights[4]{}, y[4]{};
+    for (int i = 0; i < 4; ++i) {
+        layouts[i] = UiLayout(Tr(ids[i]), inner);
+        if (!layouts[i]) continue;
+        layouts[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        DWRITE_TEXT_METRICS m{};
+        layouts[i]->GetMetrics(&m);
+        cols[i % 2] = std::max(cols[i % 2], m.widthIncludingTrailingWhitespace);
+    }
+    const bool paired = cols[0] + gap + cols[1] <= inner;
+    float next = top;
+    for (int i = 0; i < 4; ++i) {
+        if (layouts[i]) {
+            if (!paired) layouts[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            DWRITE_TEXT_METRICS m{};
+            layouts[i]->GetMetrics(&m);
+            heights[i] = m.height;
         }
-        if (IDWriteTextLayout* b = UiLayout(rt, 100000.f)) {
-            b->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            g.canvas->Text(b, col2, y, P_OVERLAY_TEXT);
-            b->Release();
-        }
-    };
-    row(l1, r1, top);
-    row(l2, r2, top + lineH * 1.5f);  // 0.5 line-height of white space between rows
+        y[i] = next;
+        if (!paired || i % 2) next += (paired ? std::max(heights[i - 1], heights[i]) : heights[i]) + rowGap;
+    }
+    float bottom = next - rowGap + 8.f;
+    g.canvas->FillRoundRect(left, top - 8.f, left + width, bottom, 8.f, P_OVERLAY_BG);
+    g.canvas->StrokeRoundRect(left, top - 8.f, left + width, bottom, 8.f, 1.f, P_OVERLAY_BORDER);
+    for (int i = 0; i < 4; ++i) {
+        if (!layouts[i]) continue;
+        float x = left + pad + (paired && i % 2 ? cols[0] + gap : 0.f);
+        g.canvas->Text(layouts[i], x, y[i], P_OVERLAY_TEXT);
+        layouts[i]->Release();
+    }
 }
 
 void DrawEmpty() {
@@ -171,7 +157,7 @@ void DrawHome() {
 }
 
 int HomeItemAt(float x, float y) {
-    if (!g.path.empty() || g.recentShown.empty() || x < g_left || x > g_left + g_colW || y < g_listTop) return -1;
+    if (g.HasDocument() || g.recentShown.empty() || x < g_left || x > g_left + g_colW || y < g_listTop) return -1;
     int k = (int)std::floor((y - g_listTop) / kItemH);
     return k >= 0 && k < (int)g.recentShown.size() && y - g_listTop - k * kItemH < kItemH - 4.f ? k : -1;
 }
@@ -200,7 +186,7 @@ void HomeOpen(int k) {
 }
 
 bool HomeKey(WPARAM vk) {
-    if (!g.path.empty() || g.recentAll.empty()) return false;
+    if (g.HasDocument() || g.recentAll.empty()) return false;
     int n = (int)g.recentShown.size();
     switch (vk) {
     case VK_DOWN: if (n) g.recentSel = (g.recentSel + 1) % n; break;
@@ -225,7 +211,7 @@ bool HomeKey(WPARAM vk) {
 }
 
 bool HomeChar(wchar_t c) {
-    if (!g.path.empty() || g.recentAll.empty() || c < 32 || c == 127) return false;
+    if (g.HasDocument() || g.recentAll.empty() || c < 32 || c == 127) return false;
     g.recentFilter.push_back(c);
     g.recentSel = 0;
     HomeRebuild();

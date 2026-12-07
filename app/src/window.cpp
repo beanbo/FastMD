@@ -140,7 +140,7 @@ void ApplyTheme() {
     EditPaletteChanged();
     // a <picture> chose its source by the old theme: read the document again to pick the other one - or, in edit mode,
     // parse the source again (the file on disk may be behind the edits)
-    if (g.doc.themed && !g.path.empty() && g.ready && !g.firstFrame) {
+    if (g.doc.themed && g.HasDocument() && g.ready && !g.firstFrame) {
         if (g.editing) EditThemeChanged();
         else ReloadDocument();
     }
@@ -194,8 +194,9 @@ void ApplySettings(uint32_t changed, bool persist) {
     if (changed & (SC_THEME | SC_TYPE | SC_LANGUAGE | SC_COLUMN)) PopoverClose();  // (edit mode's popover, §2.4)
     if (changed & SC_LANGUAGE) {
         SetUiLanguage(ResolveLanguage());
+        if (g.untitled) SetWindowTextW(g.hwnd, WindowTitle().c_str());
         // alert titles are baked into the parsed document: re-parse so they take the new language too
-        if (!g.path.empty() && g.ready && !g.firstFrame) {
+        if (g.HasDocument() && g.ready && !g.firstFrame) {
             if (g.editing) EditThemeChanged();
             else ReloadDocument();
         }
@@ -380,8 +381,8 @@ static void ContextMenu(int sx, int sy, bool keyboard) {
     g.ctxLink = keyboard ? g.focusLink : LinkAt(x, y);
     g.ctxImage = keyboard ? -1 : ImageAt(x, y);
     HMENU m = CreatePopupMenu(), theme = CreatePopupMenu(), zoom = CreatePopupMenu(), column = CreatePopupMenu();
-    UINT hasDoc = g.path.empty() ? MF_GRAYED : 0;
-    if (!g.path.empty() && !g.loadFailed) {  // edit mode, entered where the menu was opened (a key: at the caret)
+    UINT hasDoc = g.HasDocument() ? 0 : MF_GRAYED;
+    if (g.HasDocument() && !g.loadFailed) {  // edit mode, entered where the menu was opened (a key: at the caret)
         EditSetContextPoint(keyboard ? -1.f : x, keyboard ? -1.f : y);
         AppendMenuW(m, MF_STRING, CMD_EDIT_HERE, Tr(S_MENU_EDIT_HERE));
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -409,7 +410,7 @@ static void ContextMenu(int sx, int sy, bool keyboard) {
     AppendMenuW(m, MF_STRING, CMD_OPEN, Tr(S_MENU_OPEN));
     AppendMenuW(m, MF_STRING | hasDoc, CMD_RELOAD, Tr(S_MENU_RELOAD));
     AppendMenuW(m, MF_STRING | hasDoc, CMD_EDIT, Tr(S_MENU_EDIT));
-    AppendMenuW(m, MF_STRING | hasDoc, CMD_FOLDER, Tr(S_MENU_FOLDER));
+    AppendMenuW(m, MF_STRING | (g.path.empty() ? MF_GRAYED : 0), CMD_FOLDER, Tr(S_MENU_FOLDER));
     AppendMenuW(m, MF_STRING | hasDoc, CMD_PRINT, Tr(S_MENU_PRINT));
     AppendMenuW(m, MF_STRING | hasDoc, CMD_EXPORT_PDF, Tr(S_MENU_PDF));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -575,7 +576,7 @@ static void Frame() {  // animation frame outside WM_PAINT, paced by DWM
 }
 
 // ------------------------------------------------------------------------------------------------ mouse
-static bool InScrollbar(float x) { return !g.path.empty() && DisplayDocHeight() > ViewH() + 1 && x >= ViewW() - 14; }
+static bool InScrollbar(float x) { return g.HasDocument() && DisplayDocHeight() > ViewH() + 1 && x >= ViewW() - 14; }
 static float ThumbTop(float* th) {  // the track starts under edit mode's bar and a strip
     float top = ScrollTrackTop(), trackH = ViewH() - 2 - top;
     *th = std::max(32.f, trackH * ViewH() / DisplayDocHeight());
@@ -708,7 +709,7 @@ static void OnMouseMove(int mx, int my) {
     bool pencil = fpart == FP_NONE && !inToc && !tocBtn && PencilMouse(x, y, false);
     bool gear = fpart == FP_NONE && !inToc && !tocBtn && !pencil && SettingsButtonHit(x, y);
     bool overlay = fpart != FP_NONE || inToc || tocBtn || gear || pencil;
-    int home = g.path.empty() ? HomeItemAt(x, y) : -1;
+    int home = !g.HasDocument() ? HomeItemAt(x, y) : -1;
     bool hot = !overlay && InScrollbar(x);
     bool onHBar = false, onBtn = false;
     const bool page = !g.sourceView && !overlay && !hot;
@@ -760,7 +761,7 @@ static void OnMouseMove(int mx, int my) {
     else if (tcolBlock >= 0 || g.dragTableBlock >= 0) cur = IDC_SIZEWE;
     else if (g.editing && !overlay && !hot && !onHBar) {  // the whole document column takes text; objects are clicked
         cur = x >= DocLeft() && (g.sourceView || ImageAt(x, y) < 0) ? IDC_IBEAM : IDC_ARROW;
-    } else if (!overlay && !hot && !onHBar && !g.path.empty()) {
+    } else if (!overlay && !hot && !onHBar && g.HasDocument()) {
         uint32_t pos;
         bool inside = false;
         if (HitTestDoc(x, y, &pos, &inside) && inside) cur = IDC_IBEAM;
@@ -788,7 +789,7 @@ static void OnLButtonDown(int mx, int my, WPARAM keys) {
     if (PencilMouse(x, y, true)) return;  // into edit mode
     if (SettingsButtonHit(x, y)) { SettingsOpen(); return; }
     if (TocOverlayOpen()) { TocSetOpen(false); return; }  // a click beside the drawer closes it
-    if (g.path.empty()) {
+    if (!g.HasDocument()) {
         int k = HomeItemAt(x, y);
         if (k >= 0) HomeOpen(k);
         return;
@@ -868,7 +869,7 @@ static void OnLButtonDown(int mx, int my, WPARAM keys) {
     if (onAnchor && heading >= 0) {
         std::wstring slug = SlugOfBlock((uint32_t)heading);
         if (!slug.empty()) {
-            CopyToClipboard(FileNameOf(g.path) + L"#" + slug);
+            CopyToClipboard(DocumentName() + L"#" + slug);
             ScrollToBlock((uint32_t)heading, true);
             ShowToast(Tr(S_LINK_COPIED), 900);
             g.lastClickTime = 0;  // the view moved: the next press starts a click of its own, never a double click
@@ -989,7 +990,7 @@ static void OnWheel(int delta, WORD keys, int sx, int sy, bool horizontal) {
         }
         if (horizontal) return;
     }
-    if (g.path.empty()) return;
+    if (!g.HasDocument()) return;
     UserScrollTo(g.targetY - notches * WheelStep(), true);
 }
 
@@ -1029,7 +1030,7 @@ bool KeyCommand(WPARAM vk, bool ctrl, bool shift, bool alt) {
         }
         return false;
     }
-    if (g.path.empty()) return vk == VK_F5;
+    if (!g.HasDocument()) return vk == VK_F5;
     switch (vk) {
     case VK_DOWN: UserScrollTo(g.targetY + 56, true); return true;
     case VK_UP: UserScrollTo(g.targetY - 56, true); return true;
@@ -1048,7 +1049,7 @@ bool KeyCommand(WPARAM vk, bool ctrl, bool shift, bool alt) {
 }
 
 static bool OnKeyDown(WPARAM vk, bool ctrl, bool shift, bool alt) {
-    if (g.path.empty() && !ctrl && !alt && HomeKey(vk)) return true;
+    if (!g.HasDocument() && !ctrl && !alt && HomeKey(vk)) return true;
     // Ctrl+\ opens the sidebar. Handle it before the source/edit key routers so a plain-text caret, an open popup
     // or edit mode can never swallow it. VK_OEM_102 covers layouts where the backslash key is not VK_OEM_5.
     if (ctrl && !alt && (vk == VK_OEM_5 || vk == VK_OEM_102)) {
@@ -1069,10 +1070,10 @@ static bool OnKeyDown(WPARAM vk, bool ctrl, bool shift, bool alt) {
             else if (!EditEscGuard()) PostMessageW(g.hwnd, WM_CLOSE, 0, 0);  // not right after the Esc that left editing
             return true;
         case VK_F2:  // into edit mode at the caret (or the top of the view)
-            if (!g.path.empty() && !shift) Command(CMD_EDIT_TOGGLE);
+            if (g.HasDocument() && !shift) Command(CMD_EDIT_TOGGLE);
             return true;
         case VK_TAB:
-            if (!g.path.empty()) FocusLinkStep(shift ? -1 : 1);
+            if (g.HasDocument()) FocusLinkStep(shift ? -1 : 1);
             return true;
         case VK_RETURN:
             if (g.focusLink >= 0) { OpenLink(g.focusLink); return true; }
@@ -1210,7 +1211,7 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
     case Q_BLOCK_COUNT: return (LRESULT)n;
     case Q_RENDERS: return (LRESULT)g.rendersStarted.load();
     case Q_MAP_SELFCHECK: {  // edit mode's map (EDIT-MODE.md §4.5), on a map parse of the whole source made just for this
-        if (g.path.empty() || g.loadFailed) return -1;  // (lp 1, the failures after swaps, is edit.cpp's)
+        if (!g.HasDocument() || g.loadFailed) return -1;  // (lp 1, the failures after swaps, is edit.cpp's)
         Doc m;
         m.baseDir = g.doc.baseDir;
         ParseOptions opt;
@@ -1324,7 +1325,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;  // the default IME window owns preedit, candidates, cancellation and result delivery
     case WM_IME_CHAR:  // one committed UTF-16 code unit from the default IME window
     case WM_CHAR:  // typing goes to the document whenever it has the keyboard, even with the find bar open (§12.5)
-        if (g.path.empty()) HomeChar((wchar_t)wp);
+        if (!g.HasDocument()) HomeChar((wchar_t)wp);
         else if (FindInputFocused()) FindTypeChar((wchar_t)wp);
         else if (g.sourceView && g.editing) SourceChar((wchar_t)wp);
         else if (g.editing) EditChar((wchar_t)wp);
