@@ -4,6 +4,14 @@
 
 Format: [version] — date — what changed. Plans are in [docs/PLAN.md](docs/PLAN.en.md).
 
+## [1.4.1] — 07.12.2026
+
+- **New documents.** Ctrl+N opens a draft. Ctrl+S chooses its filename, and the welcome screen offers journaled drafts after an interruption. Switching from a draft to a file preserves normal autosave and navigation.
+- **HTML paste.** The rendered editor converts browser selections to Markdown, including links, multi-paragraph quotes and fenced code. Short selections save as editable text.
+- **Welcome screen and tables.** Shortcut hints fit narrow windows. Table commands respect the caret position in the paragraph after a table.
+
+[Downloads](https://github.com/beanbo/FastMD/releases/tag/v1.4.1) · [Release notes](docs/RELEASE-1.4.1.md#english)
+
 ## [1.4.0] — 07.12.2026
 
 - **Markdown source.** Ctrl+/ switches between rendered and source editing. Both share undo, autosave and recovery. Source search and clipboard commands include the literal markup.

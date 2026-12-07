@@ -394,6 +394,7 @@ As a result, a second rendering backend (D2D WARP/HW) and the resident mode were
 - **1.3.0** was released on 25.09.2026 — edit mode (7.6): a document is edited right on the rendered page, with a toolbar, source editors for formulas and diagrams, and saving that does not damage the file; and the fixed auto-update (5.6; see the CHANGELOG): <https://github.com/beanbo/FastMD/releases/tag/v1.3.0>.
 - **1.3.1** was released on 03.10.2026 — keyboard layout switching in edit mode (Ctrl+Shift and Alt+Shift over the page), GitHub-style highlighting of HTML, YAML and shell (2.5) and the MIT license: <https://github.com/beanbo/FastMD/releases/tag/v1.3.1>.
 - **1.4.0** adds literal Markdown editing with Ctrl+/, recent files, table column resizing, a Simplified Chinese interface, Microsoft Pinyin input and new themes. [Release notes](RELEASE-1.4.0.md#english)
+- **1.4.1** adds recoverable Ctrl+N drafts and Markdown paste from browsers. [Release notes](RELEASE-1.4.1.md#english)
 - **MIT license** since 03.10.2026 (shipped in 1.3.1): the owner switched from GPL-3.0 to MIT so that the code can be taken into any project; the third-party libraries and Rust dependencies are under permissive licenses anyway. Releases up to and including 1.3.0 came out under GPL-3.0.
 - *Left to the owner:* submit the winget manifest to `microsoft/winget-pkgs` (`packaging/winget/README.md`) and sign the code once there is a certificate.
 
