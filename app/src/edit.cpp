@@ -10,6 +10,7 @@
 #include "app.h"
 #include "editcore.h"
 #include "editfile.h"
+#include "html.h"
 #include <commdlg.h>
 #include <cstdarg>
 #include <shellapi.h>
@@ -1101,7 +1102,7 @@ void EditReparse(uint32_t at, uint32_t oldLen, uint32_t newLen, Doc* keepOld) {
 bool EditSplice(uint32_t at, uint32_t len, std::wstring text) {
     // the full parse of a big document reads g.src on its thread; the error document is not the file; inside a modal
     // loop (a sent WM_COPYDATA arrives there too) whoever opened it holds on to the model (§10.10)
-    if (g.fullPending || g.loadFailed || g.path.empty() || g.editModal > 0) return false;
+    if (g.fullPending || g.loadFailed || !g.HasDocument() || g.editModal > 0) return false;
     if (at > g.src.size() || len > g.src.size() - at || SpliceSplits(g.src, at, len)) {
         DebugLog("splice refused: %u+%u would cut a character or a line end in two", at, len);
         ShowToast(Tr(S_ED_REFUSED), 3000);
@@ -1197,6 +1198,7 @@ SaveState TakeResult(SaveResult& r) {
 
 SaveState SaveWith(bool flushPoint, bool whole, UINT toCp, const std::string& toHeader) {
     if (!g.disk.valid) return SS_FAILED;
+    if (g.untitled) return s.saveState = SS_MISSING;
     if (g.src == g.disk.text && !whole) {  // equal bytes are never written (UX-5); a flush point still flushes
         if (flushPoint) EditLeaveDocument();
         return s.saveState = SS_SAVED;
@@ -1273,6 +1275,7 @@ DWORD AutosaveDelay() {
 
 void ArmAutosave() {
     if (!g.cfg.autosave || Paused(s.saveState) || !EditDirty() || !g.hwnd) return;
+    if (g.untitled) return;  // no disk file yet: the untitled document is protected by its journal instead
     SetTimer(g.hwnd, TIMER_EDIT_SAVE, AutosaveDelay(), nullptr);
     s.saveArmed = true;
 }
@@ -1293,6 +1296,11 @@ void JournalId(uint32_t* vol, uint64_t* index) {
 // the journal protects edits the real save does not (§10.6): autosave off or failing
 void ArmJournal() {
     if (!EditDirty() || !g.hwnd) return;
+    if (g.untitled) {  // the in-memory Ctrl+N document has no file: its journal is the only crash protection
+        SetTimer(g.hwnd, TIMER_EDIT_JOURNAL, 3000, nullptr);
+        s.journalArmed = true;
+        return;
+    }
     if (g.cfg.autosave && !Failing(s.saveState)) return;
     SetTimer(g.hwnd, TIMER_EDIT_JOURNAL, 3000, nullptr);
     s.journalArmed = true;
@@ -1307,16 +1315,14 @@ void DeleteJournal() {
     }
 }
 
-void WriteJournalNow() {
+bool WriteJournalNow() {
     s.journalArmed = false;
-    if (!EditDirty()) return;
-    std::wstring file;
+    if (!EditDirty()) return false;
     uint32_t vol;
     uint64_t index;
     JournalId(&vol, &index);
-    if (WriteJournal(RecoveryDir(), vol, index, (g.disk.attributes & FILE_ATTRIBUTE_ENCRYPTED) != 0, g.path,
-                     TextHash(g.disk.text), g.disk.cp, g.src, &file))
-        s.journalFile = file;
+    return WriteJournal(RecoveryDir(), vol, index, (g.disk.attributes & FILE_ATTRIBUTE_ENCRYPTED) != 0, g.path,
+                        TextHash(g.disk.text), g.disk.cp, g.src, &s.journalFile);
 }
 
 void ToastOnce(SaveState st) {
@@ -1406,6 +1412,7 @@ DWORD WINAPI SaveWorker(void* p) {
 }
 
 bool StartJob(bool flushPoint) {
+    if (g.untitled) return false;
     if (s.job || !s.recovery.empty()) return false;
     auto* j = new SaveJob;
     j->serial = ++s.jobSerial;
@@ -1774,7 +1781,9 @@ void EditLeaveDocument() {
 void EditAfterOpen() {
     s.recovery.clear();
     s.journals.clear();
-    if (!g.path.empty() && !g.loadFailed && !BenchActive()) {
+    if (g.path.empty() && !BenchActive()) {
+        s.journals = FindDraftJournals(RecoveryDir());
+    } else if (!g.loadFailed && !BenchActive()) {
         s.recovery = FindRecovery(RecoveryDir(), g.disk.volume, g.disk.index, g.path);
         if (!s.recovery.empty()) ClassifyLeftovers();
         uint32_t vol;
@@ -1802,6 +1811,7 @@ static bool JournalFits(const JournalInfo& j, bool exact) {
 
 bool EditRecoveryRestorable() {
     if (!s.recovery.empty()) return s.recovery.back().verdict == RV_TORN;
+    if (g.untitled && EditDirty()) return false;
     return !s.journals.empty() && JournalFits(s.journals[0], false);
 }
 
@@ -1840,7 +1850,7 @@ static std::wstring TempCopyName(StrId suffix) {
     CreateDirectoryW(dir.c_str(), nullptr);
     dir += L"copies\\";
     CreateDirectoryW(dir.c_str(), nullptr);
-    std::wstring name = FileNameOf(g.path);
+    std::wstring name = DocumentName();
     size_t dot = name.find_last_of(L'.');
     std::wstring stem = dir + name.substr(0, dot) + Tr(suffix), ext = dot == std::wstring::npos ? L".md" : name.substr(dot);
     for (int n = 1; n < 100; n++) {
@@ -1917,6 +1927,12 @@ static void RecoveryCommand(UINT id) {
         break;
     }
     case CMD_RECOVERY_RESTORE:  // into edit mode, the journal's text as one ADOPT step (§10.6)
+        if (g.path.empty()) {
+            if (EditDirty()) break;
+            if (GetFileAttributesW(j.file.c_str()) == INVALID_FILE_ATTRIBUTES) { EditAfterOpen(); break; }
+            if (!g.untitled) NewDocument();
+            if (!g.untitled) break;
+        }
         // Checked now, and again once edit mode has read the file: the journal fits only the text it was written against
         if (!JournalFits(j, true) || !EditEnter(ENTER_CARET) || !JournalFits(j, true)) {
             ShowToast(Tr(S_ED_RECOVERY_FAILED), 3000);
@@ -1929,8 +1945,7 @@ static void RecoveryCommand(UINT id) {
         RevealCaret();
         // The restored text is in this window's own journal before the old one goes: with autosave off it would
         // otherwise live only in memory until the next journal tick (Phase 4 notes)
-        WriteJournalNow();
-        if (s.journalFile.empty() || CompareStringOrdinal(s.journalFile.c_str(), -1, j.file.c_str(), -1, TRUE) != CSTR_EQUAL)
+        if (WriteJournalNow() && CompareStringOrdinal(s.journalFile.c_str(), -1, j.file.c_str(), -1, TRUE) != CSTR_EQUAL)
             DeleteFileW(j.file.c_str());
         // Older journals written against the same text still "fit" it - a second Restore would put an older version
         // over this one: they are not offered again this session (their files stay, a later open decides)
@@ -2422,37 +2437,60 @@ void Cut() {
 }
 
 // Paste (§7.11), from the first of: FastMD's own format (the balanced slice a copy in edit mode put there), picture
-// files (CF_HDROP: `![stem](dest)` each; other files only get a toast), text taken as Markdown source. A picture
-// alone (a bitmap) cannot be pasted yet, and a toast says what works instead.
+// files (CF_HDROP: `![stem](dest)` each; other files only get a toast), HTML from a browser/chat page (converted to
+// Markdown so <pre> blocks and headings survive), then plain text taken as Markdown source. A picture alone (a
+// bitmap) cannot be pasted yet, and a toast says what works instead.
 bool IsPicture(const std::wstring& path);
 void InsertPictures(const std::vector<std::wstring>& files);
 void Paste() {
     if (g.editModal > 0) return;
     EditSync();
     static const UINT fmtMd = RegisterClipboardFormatW(L"FastMD Markdown");
-    std::wstring text;
+    static const UINT fmtHtml = RegisterClipboardFormatW(L"HTML Format");
+    std::wstring text, plain;
+    std::string htmlBytes;
     std::vector<std::wstring> pics;
     bool priv = false, picture = false, others = false;
     if (OpenClipboardRetry()) {
-        HANDLE h = GetClipboardData(fmtMd);
-        priv = h != nullptr;
-        if (!h && (h = GetClipboardData(CF_HDROP))) {
-            wchar_t f[MAX_PATH * 4];
-            for (UINT i = 0, n = DragQueryFileW((HDROP)h, 0xFFFFFFFF, nullptr, 0); i < n; i++)
-                if (DragQueryFileW((HDROP)h, i, f, (UINT)std::size(f))) (IsPicture(f) ? pics.push_back(f) : (void)(others = true));
-            h = nullptr;
-        } else if (!h) {
-            h = GetClipboardData(CF_UNICODETEXT);
-        }
-        if (h) {
+        if (HANDLE h = GetClipboardData(fmtMd)) {  // our own balanced slice wins
+            priv = true;
             if (const wchar_t* p = (const wchar_t*)GlobalLock(h)) {
                 text.assign(p, wcsnlen(p, GlobalSize(h) / sizeof(wchar_t)));
                 GlobalUnlock(h);
             }
-        } else if (pics.empty() && !others) {
-            picture = IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_BITMAP);
+        } else {
+            // Drop targets: Chromium also puts an empty CF_HDROP on the clipboard for a text copy. Only files
+            // that actually enumerate out count - otherwise fall through to HTML/plain text.
+            if (HANDLE hd = GetClipboardData(CF_HDROP)) {
+                wchar_t f[MAX_PATH * 4];
+                for (UINT i = 0, n = DragQueryFileW((HDROP)hd, 0xFFFFFFFF, nullptr, 0); i < n; i++)
+                    if (DragQueryFileW((HDROP)hd, i, f, (UINT)std::size(f)))
+                        (IsPicture(f) ? pics.push_back(f) : (void)(others = true));
+            }
+            if (pics.empty() && !others) {
+                if (HANDLE hh = GetClipboardData(fmtHtml)) {  // web copy: keep <pre>/<code>/headings
+                    if (const char* p = (const char*)GlobalLock(hh)) {
+                        const size_t bytes = GlobalSize(hh);
+                        if (bytes <= kMaxClipboardHtml) htmlBytes.assign(p, bytes);
+                        GlobalUnlock(hh);
+                    }
+                }
+                if (HANDLE hp = GetClipboardData(CF_UNICODETEXT)) {  // fallback if HTML converts to nothing
+                    if (const wchar_t* p = (const wchar_t*)GlobalLock(hp)) {
+                        plain.assign(p, wcsnlen(p, GlobalSize(hp) / sizeof(wchar_t)));
+                        GlobalUnlock(hp);
+                    }
+                }
+                if (htmlBytes.empty()) text = plain;
+            }
+            if (text.empty() && htmlBytes.empty() && pics.empty() && !others)
+                picture = IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_BITMAP);
         }
         CloseClipboard();
+    }
+    if (!htmlBytes.empty()) {
+        text = HtmlClipboardToMarkdown(htmlBytes.data(), htmlBytes.size());
+        if (text.empty()) text = plain;
     }
     if (!pics.empty()) InsertPictures(pics);
     if (others) ShowToast(Tr(S_ED_ONLY_PICTURES), 3000);
@@ -3363,7 +3401,7 @@ void SelectInlineAtom(int32_t image, const DocHit& h) {
 
 bool EditEnter(EnterHow how, float x, float y) {
     if (g.editing) return true;
-    if (g.path.empty() || g.editModal > 0 || !g.ready || g.firstFrame || BenchActive()) return false;
+    if (!g.HasDocument() || g.editModal > 0 || !g.ready || g.firstFrame || BenchActive()) return false;
     if (g.loadFailed) {
         ShowToast(Tr(S_ED_NO_LOAD), 3000);
         return false;
@@ -3389,57 +3427,59 @@ bool EditEnter(EnterHow how, float x, float y) {
         ShowToast(Tr(S_ED_RECOVERY_FIRST), 3000);
         return false;
     }
-    // §10.1, in this order: readable, not binary, not UTF-16 BE, UTF-16 of even length, not a stateful code page; the
-    // text on screen (else it is read again, once); written back byte for byte
-    DiskState d;
-    DiskRefusal dr = DR_OK;
-    for (int round = 0;; round++) {
-        if (!ReadForEntry(d, &dr)) return false;
-        StrId why = S_COUNT;
-        switch (dr) {
-        case DR_BINARY: why = S_ED_BINARY; break;
-        case DR_UTF16BE: why = S_ED_UTF16BE; break;
-        case DR_UTF16ODD: why = S_ED_UTF16ODD; break;
-        case DR_STATEFUL: why = S_ED_LOSSY; break;
-        default: break;
+    if (!g.untitled) {
+        // §10.1, in this order: readable, not binary, not UTF-16 BE, UTF-16 of even length, not a stateful code page;
+        // the text on screen (else it is read again, once); written back byte for byte
+        DiskState d;
+        DiskRefusal dr = DR_OK;
+        for (int round = 0;; round++) {
+            if (!ReadForEntry(d, &dr)) return false;
+            StrId why = S_COUNT;
+            switch (dr) {
+            case DR_BINARY: why = S_ED_BINARY; break;
+            case DR_UTF16BE: why = S_ED_UTF16BE; break;
+            case DR_UTF16ODD: why = S_ED_UTF16ODD; break;
+            case DR_STATEFUL: why = S_ED_LOSSY; break;
+            default: break;
+            }
+            if (why != S_COUNT) {
+                ShowToast(Tr(why), 3000);
+                return false;
+            }
+            if (d.text == g.src) break;
+            if (round) {  // changed again meanwhile
+                ShowToast(Format(S_ED_NO_READ_FMT, Tr(S_ED_WHY_UNKNOWN)), 3000);
+                return false;
+            }
+            ReloadDocument();  // the file is not what the window shows: read it again, and check it all once more
+            if (g.loadFailed || g.fullPending) return EditEnter(how, x, y);
         }
-        if (why != S_COUNT) {
-            ShowToast(Tr(why), 3000);
+        if (dr != DR_OK) {
+            ShowToast(Tr(S_ED_LOSSY), 3000);
             return false;
         }
-        if (d.text == g.src) break;
-        if (round) {  // changed again meanwhile
-            ShowToast(Format(S_ED_NO_READ_FMT, Tr(S_ED_WHY_UNKNOWN)), 3000);
+        // another FastMD window edits the same file (D18)
+        HANDLE m = CreateMutexW(nullptr, FALSE, EditMutexName(d.volume, d.index).c_str());
+        if (!m || GetLastError() == ERROR_ALREADY_EXISTS) {
+            if (m) CloseHandle(m);
+            StripShow(STRIP_OTHER_WINDOW);
             return false;
         }
-        ReloadDocument();  // the file is not what the window shows: read it again, and check it all once more
-        if (g.loadFailed || g.fullPending) return EditEnter(how, x, y);
+        ReleaseMutex_();
+        s.mutex = m;
+        StripHide(STRIP_OTHER_WINDOW);
+        d.valid = true;
+        g.disk = std::move(d);
+        g.eol = DiskEol(g.disk);
+        // the write probe (D17): a read-only file enters and says so at once, and is never autosaved
+        DWORD pe = 0;
+        SaveState probe = WriteProbe(g.path.c_str(), &pe);
+        s.saveState = probe == SS_READONLY || probe == SS_DENIED ? SS_READONLY : SS_SAVED;
     }
-    if (dr != DR_OK) {
-        ShowToast(Tr(S_ED_LOSSY), 3000);
-        return false;
-    }
-    // another FastMD window edits the same file (D18)
-    HANDLE m = CreateMutexW(nullptr, FALSE, EditMutexName(d.volume, d.index).c_str());
-    if (!m || GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (m) CloseHandle(m);
-        StripShow(STRIP_OTHER_WINDOW);
-        return false;
-    }
-    ReleaseMutex_();
-    s.mutex = m;
-    StripHide(STRIP_OTHER_WINDOW);
-    d.valid = true;
-    g.disk = std::move(d);
-    g.eol = DiskEol(g.disk);
-    // the write probe (D17): a read-only file enters and says so at once, and is never autosaved
-    DWORD pe = 0;
-    SaveState probe = WriteProbe(g.path.c_str(), &pe);
-    s.saveState = probe == SS_READONLY || probe == SS_DENIED ? SS_READONLY : SS_SAVED;
     uint32_t jv;
     uint64_t ji;
     JournalId(&jv, &ji);
-    PurgeRecovery(RecoveryDir(), 14, RecoveryPrefix(jv, ji));  // (not what the strip offers: a journal, D1)
+    if (!g.untitled) PurgeRecovery(RecoveryDir(), 14, RecoveryPrefix(jv, ji));
 
     // the reading caret only while the reader can see it: not the one left far above by the last edit session (§2.1)
     float cx, cy, ch;
@@ -3565,6 +3605,7 @@ void EditExit(bool silent) {
 
 bool EditLeave() {
     if (!g.editing) return true;
+    if (g.untitled) return CanLeaveDocument();
     PopupClose(1);  // first: an inline formula left empty goes with its $…$ - a change the flush below must see (Phase 4)
     SaveState st = Flush();
     if (st != SS_SAVED) {  // the edits stay, and the strip says why and what can be done (§2.2)
@@ -3606,7 +3647,7 @@ std::wstring SaveAsTarget() {
     std::wstring preset = EnvStr(L"FASTMD_SAVE_AS");
     if (!preset.empty() || Answers().on) return preset;  // tests say where (an empty answer = cancelled)
     wchar_t file[MAX_PATH * 4] = L"";
-    wcsncpy_s(file, FileNameOf(g.path).c_str(), _TRUNCATE);
+    wcsncpy_s(file, DocumentName().c_str(), _TRUNCATE);
     std::wstring dir = DirOf(g.path);
     std::wstring filter = std::wstring(Tr(S_FILTER_MD)) + L'\0' + L"*.md;*.markdown;*.mdown;*.mkd;*.mdx;*.txt" + L'\0' +
                           Tr(S_FILTER_ALL) + L'\0' + L"*.*" + L'\0';
@@ -3681,6 +3722,7 @@ bool SaveAs() {
     s.pending = RecoveryInfo();
     StopWatcher();
     g.path = target;
+    g.untitled = false;
     g.doc.baseDir = DirOf(target);
     d.valid = true;
     g.disk = std::move(d);
@@ -3701,6 +3743,7 @@ bool SaveAs() {
     SHAddToRecentDocs(SHARD_PATHW, g.path.c_str());
     UpdateTitle(true);
     StatusTick();
+    EditAfterOpen();
     return true;
 }
 
@@ -3763,8 +3806,7 @@ bool CanLeaveDocument() {
     // Reading mode is never dirty: leaving edit mode saved or discarded (only the test hook splices without it)
     if (!g.editing) return true;
     if (g.editModal == 0) PopupClose(1);  // (as EditLeave: the popup's last change before the flush)
-    SaveState st = Flush();
-    const std::wstring name = FileNameOf(g.path);
+    const std::wstring name = DocumentName();
     auto saveAsOrDiscard = [&](int kind, const std::wstring& q) -> bool {  // false = stay
         int b = Ask(kind, q, MB_YESNOCANCEL);
         if (b == IDCANCEL) return false;
@@ -3772,6 +3814,13 @@ bool CanLeaveDocument() {
         Discard();
         return true;
     };
+    SaveState st = SS_SAVED;
+    if (g.untitled) {
+        EditSync();
+        if (EditDirty() && !saveAsOrDiscard(1, Format(S_DRAFT_SAVE_FMT, name.c_str()))) return false;
+    } else {
+        st = Flush();
+    }
     if (st != SS_SAVED) {
         switch (st) {
         case SS_MISSING: case SS_DENIED: case SS_READONLY:
@@ -3831,6 +3880,7 @@ void EditQueryEndSession() {
     if (!EditDirty()) return;
     EditSync();
     WriteJournalNow();  // first: whatever happens next, the edits are on disk somewhere
+    if (g.untitled) return;
     std::wstring why = UiLanguage() == UL_RU ? L"FastMD сохраняет правки"
                      : UiLanguage() == UL_ZH ? L"FastMD 正在保存修改" : L"FastMD is saving edits";
     ShutdownBlockReasonCreate(g.hwnd, why.c_str());
@@ -3844,12 +3894,14 @@ void EditEndSession() {
     EditPopupCommit();
     EditSync();
     WaitJob(3000);
-    if (EditDirty() && !s.job) Saved(EditSave(true));
+    if (g.untitled) WriteJournalNow();
+    else if (EditDirty() && !s.job) Saved(EditSave(true));
     DropTheirs();
 }
 
 // ------------------------------------------------------------------------------------------------ external changes (§10.7)
 void EditOnFileChanged() {
+    if (g.path.empty()) return;
     FILETIME t{};
     uint64_t size = 0;
     bool there = GetFileStamp(g.path.c_str(), &t, &size);
@@ -4541,7 +4593,8 @@ void EditContextMenu(int sx, int sy, bool keyboard) {
     AppendMenuW(m, MF_STRING | (sel ? 0 : MF_GRAYED), CMD_COPY, Tr(S_MENU_COPY));
     AppendMenuW(m, MF_STRING | (sel ? 0 : MF_GRAYED), CMD_COPY_MD, Tr(S_MENU_COPY_MD));
     const bool paste = IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(CF_HDROP) ||
-                       IsClipboardFormatAvailable(RegisterClipboardFormatW(L"FastMD Markdown"));
+                       IsClipboardFormatAvailable(RegisterClipboardFormatW(L"FastMD Markdown")) ||
+                       IsClipboardFormatAvailable(RegisterClipboardFormatW(L"HTML Format"));
     AppendMenuW(m, MF_STRING | (paste ? 0 : MF_GRAYED), CMD_PASTE, Tr(S_ED_MENU_PASTE));
     if (link >= 0) {  // on a link: its address, its removal, and opening it (§2.9)
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -4643,6 +4696,7 @@ bool EditCommand(UINT id, UINT arg) {
         return true;
     }
     if (!g.editing) {
+        if (g.untitled && (id == CMD_SAVE || id == CMD_SAVE_AS)) { SaveAs(); return true; }
         if (id == CMD_SAVE_AS && EditDirty()) { SaveAs(); return true; }
         return id >= CMD_EDIT_TOGGLE && id <= CMD_STRIP_CLOSE;  // edit mode's commands do nothing in reading mode
     }
@@ -4685,6 +4739,9 @@ bool EditCommand(UINT id, UINT arg) {
     case CMD_UNDO: UndoRedo(false); return true;
     case CMD_REDO: UndoRedo(true); return true;
     case CMD_SAVE: {
+        // An untitled Ctrl+N document has no file to flush to: Ctrl+S is its first Save As. On success SaveAs()
+        // gives it a real path and clears untitled, so later Ctrl+S takes the normal Flush() path below.
+        if (g.untitled) { SaveAs(); return true; }
         SaveState st = Flush();
         if (st == SS_SAVED) StripHide(STRIP_LEAVE);
         return true;
@@ -4700,12 +4757,14 @@ bool EditCommand(UINT id, UINT arg) {
         return true;
     }
     case CMD_RELOAD:  // F5: the edits into the file first, then the file is read again (R14)
+        if (g.untitled) return true;
         if (Flush() != SS_SAVED) { s.leaveWhy = s.saveState; StripShow(STRIP_LEAVE); return true; }
         EditExit(true);
         ReloadDocument();
         ShowToast(Tr(S_RELOADED), 700);
         return true;
     case CMD_EDIT:  // Ctrl+E: saved, left, then the external editor sees the edits (D19)
+        if (g.untitled && !SaveAs()) return true;
         if (Flush() != SS_SAVED) { s.leaveWhy = s.saveState; StripShow(STRIP_LEAVE); return true; }
         EditExit(false);
         OpenInEditor();
@@ -4825,7 +4884,7 @@ bool EditCommand(UINT id, UINT arg) {
 // mode too, nothing saved) → 1 done, 0 refused; dwData 2 = SaveSource now (a flush point) → 1 + the SaveState;
 // dwData 3 = a modal loop of its own for "<ms>" milliseconds → 1 when it is over.
 LRESULT EditCopyData(const COPYDATASTRUCT* cd) {
-    if (!HooksOn() || !cd || !g.ready || g.firstFrame || g.path.empty()) return 0;
+    if (!HooksOn() || !cd || !g.ready || g.firstFrame || !g.HasDocument()) return 0;
     SaveState st;
     if (cd->dwData == 1) {
         std::wstring m((const wchar_t*)cd->lpData, cd->cbData / sizeof(wchar_t));
@@ -4960,7 +5019,7 @@ void EditAutosaveChanged() {
 
 // ------------------------------------------------------------------------------------------------ queries (§13.2)
 bool EditQuery(UINT q, LPARAM lp, LRESULT* out) {
-    const bool doc = !g.path.empty() && !g.loadFailed;
+    const bool doc = g.HasDocument() && !g.loadFailed;
     // the text the disk holds: the baseline once one was taken, else what was loaded (reading mode is never dirty)
     const std::wstring* disk = g.disk.valid ? &g.disk.text : doc ? &g.src : nullptr;
     switch (q) {
@@ -5143,7 +5202,7 @@ void SourceInsert(std::wstring text, EditKind kind) {
 }  // namespace
 
 void SourceToggle() {
-    if (g.editModal || g.path.empty()) return;
+    if (g.editModal || !g.HasDocument()) return;
     if (g.sourcePending) {
         g.sourcePending = false;
         s.entryPending = false;

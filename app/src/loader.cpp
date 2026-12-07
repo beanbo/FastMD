@@ -95,10 +95,14 @@ const TestSlow& TestSlowMs() {
     return slow;
 }
 
+std::wstring DocumentName() {
+    return g.path.empty() ? std::wstring(Tr(S_UNTITLED)) : FileNameOf(g.path);
+}
+
 std::wstring WindowTitle() {
-    if (g.path.empty()) return L"FastMD";
+    if (!g.HasDocument()) return L"FastMD";
     // unsaved edits: a star right after the name (so "name.md…" still starts the title, EDIT-MODE.md §2.6)
-    std::wstring t = FileNameOf(g.path) + (EditDirty() ? L"*" : L"") + L" — FastMD";
+    std::wstring t = DocumentName() + (EditDirty() ? L"*" : L"") + L" — FastMD";
     if (g.cfg.id[0]) t += std::wstring(L" (") + g.cfg.id + L")";
     return t;
 }
@@ -232,18 +236,21 @@ static void SaveAsync(const PosEntry& e, bool keepPosition);
 static void RestorePositionFor(const std::wstring& path);
 static void OnFullDocRestore();
 
+static void RememberCurrentPosition() {
+    if (g.path.empty() || g.loadFailed || BenchActive()) return;
+    PosEntry e = CapturePosition();
+    RememberPosition(e);
+    SaveAsync(e, false);
+}
+
 void OpenDocument(const std::wstring& path, bool pushHistory, float scrollY, bool restorePosition) {
     // edits go into the file (or the reader decides what becomes of them) before the document goes (§10.8)
-    if (!g.path.empty() && !CanLeaveDocument()) return;
+    if (g.HasDocument() && !CanLeaveDocument()) return;
     wchar_t full[MAX_PATH * 4];
     std::wstring p = GetFullPathNameW(path.c_str(), MAX_PATH * 4, full, nullptr) ? std::wstring(full) : path;
     bool other = g.path.empty() || !SamePath(g.path, p);
     bool track = !BenchActive();
-    if (other && track && !g.path.empty() && !g.loadFailed) {  // leaving a document: remember where the reader was
-        PosEntry e = CapturePosition();
-        RememberPosition(e);
-        SaveAsync(e, false);
-    }
+    if (other) RememberCurrentPosition();
     if (pushHistory && !g.path.empty()) {
         g.back.push_back(HistoryEntry{g.path, g.scrollY});
         g.fwd.clear();
@@ -253,6 +260,7 @@ void OpenDocument(const std::wstring& path, bool pushHistory, float scrollY, boo
     JoinWorkers();
     ResetViewState();
     g.path = p;
+    g.untitled = false;
     LoadSource(false);
     g.docSerial++;
     g.scrollY = g.targetY = scrollY;
@@ -276,6 +284,61 @@ void OpenDocument(const std::wstring& path, bool pushHistory, float scrollY, boo
     }
 }
 
+// A draft uses an empty UTF-8 baseline. Only Save As gives it a filesystem path.
+void NewDocument() {
+    if (!g.ready || g.firstFrame) return;
+    if (g.HasDocument() && !CanLeaveDocument()) return;
+    if (!g.path.empty()) {
+        RememberCurrentPosition();
+        g.back.push_back({g.path, g.scrollY});
+        EditLeaveDocument();
+    }
+    g.fwd.clear();
+    StopWatcher();
+    JoinWorkers();
+    ResetViewState();
+
+    static uint64_t untitledSerial = NowTicks();
+    g.path.clear();
+    g.untitled = true;
+    g.src.clear();
+    g.loadFailed = false;
+    g.fullPending = false;
+    g.eol = L"\n";
+    // A valid in-memory baseline: empty text, UTF-8, no BOM. EditDirty() (src != disk.text) then tracks typed text
+    // as unsaved edits, undo/autosave/close questions all work unchanged. A sentinel identity keeps this journal
+    // apart from any real file's (WriteJournal names it by volume+index).
+    g.disk = DiskState();
+    g.disk.valid = true;
+    g.disk.text.clear();
+    g.disk.cp = CP_UTF8;
+    g.disk.volume = kDraftVolume;
+    g.disk.index = ++untitledSerial;
+    CountEols(g.disk.text, g.disk);
+    g.fileTime = {};
+    g.fileSize = 0;
+
+    EditOnLoad();  // fresh undo/save/recovery state, as if a document had been loaded
+    g.doc = Doc();
+    g.doc.baseDir.clear();
+    ParseMarkdown(g.doc, g.src.data(), g.src.size());  // empty document: one empty paragraph
+    g.docSerial++;
+    UpdateColumns();
+    InitialLayout();
+    g.scrollY = g.targetY = 0.f;
+    g.animating = false;
+    g.userMoved = false;
+    g.offscreenValid = false;
+    SetWindowTextW(g.hwnd, WindowTitle().c_str());
+    if (g.findOpen && !g.findQuery.empty()) FindUpdate(false);
+    StartBackgroundWork();
+    UiaDocumentChanged();
+    // Enter edit mode at the first line. EditEnter's ReadForEntry is skipped below by the untitled branch.
+    if (!g.editing) EditEnter(ENTER_CARET);
+    g.caretOn = true;
+    Invalidate();
+}
+
 void ReloadDocument() {
     if (g.path.empty()) return;
     float y = g.scrollY;
@@ -292,7 +355,7 @@ void NavigateBack() {
     if (g.back.empty() || !CanLeaveDocument()) return;  // before the history moves (T20)
     HistoryEntry e = g.back.back();
     g.back.pop_back();
-    g.fwd.push_back(HistoryEntry{g.path, g.scrollY});
+    if (!g.path.empty()) g.fwd.push_back(HistoryEntry{g.path, g.scrollY});
     OpenDocument(e.path, false, e.scrollY);
 }
 
@@ -300,7 +363,7 @@ void NavigateForward() {
     if (g.fwd.empty() || !CanLeaveDocument()) return;
     HistoryEntry e = g.fwd.back();
     g.fwd.pop_back();
-    g.back.push_back(HistoryEntry{g.path, g.scrollY});
+    if (!g.path.empty()) g.back.push_back(HistoryEntry{g.path, g.scrollY});
     OpenDocument(e.path, false, e.scrollY);
 }
 

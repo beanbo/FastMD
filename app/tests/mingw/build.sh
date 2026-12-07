@@ -49,7 +49,7 @@ compile() {  # compile <source> [extra flags…]
 }
 
 core=(src/parse.cpp src/html.cpp src/highlight.cpp src/util.cpp src/theme.cpp src/editcore.cpp src/editops.cpp
-      src/editfile.cpp)
+      src/editfile.cpp src/htmlpaste.cpp)
 for s in "${core[@]}"; do compile "$app/$s"; done
 compile "$app/third_party/md4c/md4c.c"
 coreobjs=("${objs[@]}")

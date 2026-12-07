@@ -160,6 +160,8 @@ bool WriteJournal(const std::wstring& dir, uint32_t volume, uint64_t index, bool
                   uint64_t diskHash, UINT cp, const std::wstring& text, std::wstring* file);
 // journals left for this file identity by processes that are gone (and this one's own), newest first
 std::vector<JournalInfo> FindJournals(const std::wstring& dir, uint32_t volume, uint64_t index, const std::wstring& path);
+constexpr uint32_t kDraftVolume = 0xFFFFFFFEu;
+std::vector<JournalInfo> FindDraftJournals(const std::wstring& dir);
 uint64_t TextHash(const std::wstring& t);  // Fnv64 of the UTF-16 units: what a journal compares the disk text with
 // Recovery files, journals and kept disk versions older than 14 days go at edit entry (D22) - except those of the file
 // being entered (names starting `keep`, its identity): the strip may be offering them right now.

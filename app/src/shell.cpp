@@ -198,6 +198,7 @@ void OpenLink(int li) {
 
 // ------------------------------------------------------------------------------------------------ editor / Explorer
 void OpenInEditor() {
+    if (g.untitled) Command(CMD_SAVE);
     if (g.path.empty()) return;
     if (!g.cfg.editor.empty()) {  // the editor chosen in the settings
         std::wstring cmd = L"\"" + g.cfg.editor + L"\" \"" + g.path + L"\"";
@@ -254,7 +255,7 @@ std::wstring SavePdfDialog() {
     wchar_t preset[MAX_PATH * 4];
     if (GetEnvironmentVariableW(L"FASTMD_PDF_OUT", preset, (DWORD)std::size(preset)))
         return preset;  // UI tests (and scripts) say where the file goes instead of answering a dialog
-    std::wstring name = FileNameOf(g.path);
+    std::wstring name = DocumentName();
     size_t dot = name.find_last_of(L'.');
     if (dot != std::wstring::npos) name.resize(dot);
     name += L".pdf";

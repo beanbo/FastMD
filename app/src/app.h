@@ -67,6 +67,7 @@ enum Cmd : UINT {
     CMD_POPUP_DONE = 192, CMD_POPUP_CANCEL, CMD_CONFLICT_LOAD, CMD_CONFLICT_KEEP, CMD_SAVE_RETRY, CMD_DISCARD_EDITS,
     CMD_ENC_UTF8 = 198, CMD_ENC_REMOVE_CHAR, CMD_RECOVERY_OPEN, CMD_RECOVERY_RESTORE, CMD_RECOVERY_DELETE,
     CMD_OTHER_WINDOW = 203, CMD_STRIP_CLOSE = 204,
+    CMD_NEW = 205,    // Ctrl+N: new in-memory untitled document
 };
 
 // WM_APP_QUERY ids (tests): pixel values are client pixels
@@ -103,6 +104,7 @@ enum Query : UINT {
     Q_TABLE_COL_W = 78,       /* lp = block << 16 | column → width in 1/100 DIP, -1 none */
     Q_TABLE_DIVIDER = 79,     /* lp = x | y << 16 (client px) → block << 16 | column, -1 none */
     Q_FONT_SET = 80,          // active document font set
+    Q_UNTITLED = 81,          // 1 while the current document is an unsaved in-memory Ctrl+N document
 };
 
 // what can be dragged out of the window, and the formats it is offered in (drag.cpp)
@@ -208,7 +210,9 @@ struct App {
     int pxW = 0, pxH = 0;          // client size in pixels
 
     // ---- document
-    std::wstring path;             // "" = start screen (no document)
+    std::wstring path;             // absolute path of a file on disk, empty for home and unsaved drafts
+    bool untitled = false;
+    bool HasDocument() const { return untitled || !path.empty(); }
     std::wstring src;              // UTF-16 source (immutable while workers run)
     Doc doc;
     std::atomic<Doc*> fullDoc{nullptr};
@@ -526,6 +530,7 @@ bool HomeChar(wchar_t c);
 // ------------------------------------------------------------------------------------------------ loader.cpp
 DWORD WINAPI StartupDocThread(void*);
 void OpenDocument(const std::wstring& path, bool pushHistory, float scrollY, bool restorePosition = false);
+void NewDocument();                  // Ctrl+N: empty in-memory untitled document, edit mode, no recent-list entry
 void ReloadDocument();
 void NavigateBack();
 void NavigateForward();
@@ -564,6 +569,7 @@ void OnFileChanged();                // the watcher saw the file change: reload 
 HANDLE Spawn(LPTHREAD_START_ROUTINE fn, void* arg, int prio = THREAD_PRIORITY_NORMAL, SIZE_T stack = 0,
              WorkerKind kind = WK_OTHER);
 const TestSlow& TestSlowMs();        // FASTMD_TEST_SLOW, read once
+std::wstring DocumentName();
 std::wstring WindowTitle();
 void LoadPositionsAsync();           // after the first frame
 void OnPositionsLoaded(std::vector<PosEntry>* list);

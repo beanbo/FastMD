@@ -23,10 +23,52 @@ void Centered(IDWriteTextLayout* L, float y, uint8_t pal) {
     L->Release();
 }
 
+// Keep the shortcuts aligned in pairs while both columns fit. Measure wrapped text at its
+// final width so the panel also fits longer translations and larger UI fonts.
+void DrawHints(float left, float width, float top) {
+    constexpr float pad = 14.f, gap = 24.f, rowGap = 5.f;
+    float inner = width - 2 * pad;
+    if (inner <= 0) return;
+    const StrId ids[] = {S_EMPTY_HINT, S_EMPTY_HINT_NEW, S_EMPTY_HINT_SRC, S_EMPTY_HINT_SIDE};
+    IDWriteTextLayout* layouts[4]{};
+    float cols[2]{}, heights[4]{}, y[4]{};
+    for (int i = 0; i < 4; ++i) {
+        layouts[i] = UiLayout(Tr(ids[i]), inner);
+        if (!layouts[i]) continue;
+        layouts[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        DWRITE_TEXT_METRICS m{};
+        layouts[i]->GetMetrics(&m);
+        cols[i % 2] = std::max(cols[i % 2], m.widthIncludingTrailingWhitespace);
+    }
+    const bool paired = cols[0] + gap + cols[1] <= inner;
+    float next = top;
+    for (int i = 0; i < 4; ++i) {
+        if (layouts[i]) {
+            if (!paired) layouts[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            DWRITE_TEXT_METRICS m{};
+            layouts[i]->GetMetrics(&m);
+            heights[i] = m.height;
+        }
+        y[i] = next;
+        if (!paired || i % 2) next += (paired ? std::max(heights[i - 1], heights[i]) : heights[i]) + rowGap;
+    }
+    float bottom = next - rowGap + 8.f;
+    g.canvas->FillRoundRect(left, top - 8.f, left + width, bottom, 8.f, P_OVERLAY_BG);
+    g.canvas->StrokeRoundRect(left, top - 8.f, left + width, bottom, 8.f, 1.f, P_OVERLAY_BORDER);
+    for (int i = 0; i < 4; ++i) {
+        if (!layouts[i]) continue;
+        float x = left + pad + (paired && i % 2 ? cols[0] + gap : 0.f);
+        g.canvas->Text(layouts[i], x, y[i], P_OVERLAY_TEXT);
+        layouts[i]->Release();
+    }
+}
+
 void DrawEmpty() {
     float cy = ViewH() * 0.42f;
     Centered(UiLayout(Tr(S_EMPTY_TITLE), ViewW(), g.typo.fmt[R_H2]), cy - 40.f, P_TEXT);
-    Centered(UiLayout(Tr(S_EMPTY_HINT), ViewW()), cy + 4.f, P_MUTED);
+    float left, titleY, filterY, listTop, colW;
+    Geometry(&left, &titleY, &filterY, &listTop, &colW);
+    DrawHints(left, colW, cy + 4.f);
 }
 
 IDWriteTextLayout* Trimmed(const std::wstring& s, float maxW, IDWriteTextFormat* fmt) {
@@ -111,14 +153,11 @@ void DrawHome() {
             dl->Release();
         }
     }
-    if (IDWriteTextLayout* h = UiLayout(Tr(S_EMPTY_HINT), colW)) {
-        g.canvas->Text(h, left + 14.f, y + 14.f, P_MUTED);
-        h->Release();
-    }
+    DrawHints(left, colW, y + 14.f);
 }
 
 int HomeItemAt(float x, float y) {
-    if (!g.path.empty() || g.recentShown.empty() || x < g_left || x > g_left + g_colW || y < g_listTop) return -1;
+    if (g.HasDocument() || g.recentShown.empty() || x < g_left || x > g_left + g_colW || y < g_listTop) return -1;
     int k = (int)std::floor((y - g_listTop) / kItemH);
     return k >= 0 && k < (int)g.recentShown.size() && y - g_listTop - k * kItemH < kItemH - 4.f ? k : -1;
 }
@@ -147,7 +186,7 @@ void HomeOpen(int k) {
 }
 
 bool HomeKey(WPARAM vk) {
-    if (!g.path.empty() || g.recentAll.empty()) return false;
+    if (g.HasDocument() || g.recentAll.empty()) return false;
     int n = (int)g.recentShown.size();
     switch (vk) {
     case VK_DOWN: if (n) g.recentSel = (g.recentSel + 1) % n; break;
@@ -172,7 +211,7 @@ bool HomeKey(WPARAM vk) {
 }
 
 bool HomeChar(wchar_t c) {
-    if (!g.path.empty() || g.recentAll.empty() || c < 32 || c == 127) return false;
+    if (g.HasDocument() || g.recentAll.empty() || c < 32 || c == 127) return false;
     g.recentFilter.push_back(c);
     g.recentSel = 0;
     HomeRebuild();

@@ -1580,6 +1580,9 @@ EditResult OpInsertHr(const EditCtx& c, const EditState& st) { return InsertBloc
 // Rows above / below, columns left / right of the caret's, the row or the column deleted, the column aligned, the
 // table deleted - on the rows' pipes (tableSrc). The caret stays in its cell, or the nearest one.
 EditResult OpTable(const EditCtx& c, const EditState& st, int op) {
+    // The empty paragraph beside a table can share a source offset with its last cell.
+    // Only a caret inside the table can change its rows or columns.
+    if (InPh(st) || st.atom >= 0) return Refuse(st, "context");
     const Doc& d = c.doc;
     const std::wstring& src = c.src;
     uint16_t tr = 0;
@@ -1679,7 +1682,8 @@ EditResult OpTable(const EditCtx& c, const EditState& st, int op) {
         del.kind = EK_STRUCT;
         uint32_t s = SrcOfText(d, src, BlockEdge(d, P, true), MAP_CARET);
         if (s != UINT32_MAX) del.after.focus = del.after.anchor = s;
-        return del;
+        if (PhantomBlock(d, src, st.phantom) == f.block) del.after.phantom = Phantom{};
+        return Carry(std::move(del));
     }
     default: return Refuse(st, "context");
     }
@@ -1700,7 +1704,7 @@ EditResult OpTable(const EditCtx& c, const EditState& st, int op) {
         uint32_t s = SrcOfText(d, src, TextPos{end ? cl.textOff + cl.textLen : cl.textOff, f.block, to}, MAP_CARET);
         if (s != UINT32_MAX) res.after.focus = res.after.anchor = MapThrough(res.splices, s, !end);
     }
-    return res;
+    return Carry(std::move(res));
 }
 
 // ------------------------------------------------------------------------------------------------ links (§8.3)
@@ -1737,9 +1741,11 @@ bool DestToken(const std::wstring& src, uint32_t p, uint32_t end, uint32_t* tb, 
 std::wstring Unwrap(const std::wstring& src, uint32_t tb, uint32_t te) {
     return te >= tb + 2 && src[tb] == L'<' && src[te - 1] == L'>' ? Sub(src, tb + 1, te - 1) : Sub(src, tb, te);
 }
+}  // namespace
+
 // An address as a destination: <…> when it holds blanks, '<' or '>', or parentheses that do not balance - or, a picture's
 // path, any (§8.8) - with '<' and '>' percent-encoded inside; bare otherwise
-std::wstring DestOf(std::wstring_view url, bool path) {
+std::wstring MarkdownDestination(std::wstring_view url, bool path) {
     bool angle = false;
     int depth = 0;
     std::wstring in;
@@ -1756,6 +1762,7 @@ std::wstring DestOf(std::wstring_view url, bool path) {
     }
     return angle || depth ? L"<" + in + L">" : in;
 }
+namespace {
 // labels match without regard to case and runs of blanks (CommonMark)
 std::wstring LabelKey(std::wstring_view l) {
     std::wstring k;
@@ -1834,7 +1841,7 @@ EditResult OpLink(const EditCtx& c, const EditState& st, std::wstring_view url, 
     while (!u.empty() && Ws(u.back())) u.pop_back();
     while (!u.empty() && Ws(u.front())) u.erase(0, 1);
     if (u.empty() || st.atom >= 0) return Refuse(st, "link");
-    const std::wstring dest = DestOf(u, false);
+    const std::wstring dest = MarkdownDestination(u, false);
     TextPos A, B;
     Ends(c, st, &A, &B);
     if (st.anchor == st.focus || InPh(st)) {
@@ -2146,7 +2153,7 @@ bool AtomSplice(const std::wstring& src, AtomBinding& b, int f, std::wstring_vie
         ins += line;
         line.clear();
     }
-    if (b.kind == PK_IMAGE && f == 1) ins = DestOf(ins, true);
+    if (b.kind == PK_IMAGE && f == 1) ins = MarkdownDestination(ins, true);
     if (b.kind == PK_IMAGE && f == 0) {  // a backslash at the alt text's end would escape its `]` (Phase 4 notes)
         size_t n = 0;
         while (n < ins.size() && ins[ins.size() - 1 - n] == L'\\') n++;
@@ -2196,6 +2203,12 @@ EditResult OpAtomSource(const EditCtx& c, const EditState& st, int atom, int fie
 }
 
 // ------------------------------------------------------------------------------------------------ picture files (§8.8)
+std::wstring MarkdownCode(const std::wstring& text, bool block) {
+    if (!block) return CodeSpan(text, Backticks(text, 1));
+    std::wstring fence = Backticks(text, 3);
+    return fence + L"\n" + text + (!text.empty() && text.back() != L'\n' ? L"\n" : L"") + fence;
+}
+
 std::wstring PictureDest(const std::wstring& docDir, const std::wstring& file) {
     auto parts = [](const std::wstring& p) {
         std::vector<std::wstring> v;
@@ -2226,7 +2239,7 @@ std::wstring PictureDest(const std::wstring& docDir, const std::wstring& file) {
     for (size_t i = k; i < f.size(); i++) rel += (i > k ? L"/" : L"") + f[i];
     std::wstring o;
     for (wchar_t ch : rel) o += ch == L'%' ? std::wstring(L"%25") : std::wstring(1, ch);
-    o = DestOf(o, true);
+    o = MarkdownDestination(o, true);
     return here || o[0] == L'<' ? o : L"<" + o + L">";
 }
 

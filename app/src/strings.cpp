@@ -81,7 +81,12 @@ const Pair kStr[] = {
     {L"Закрыть (Esc)", L"Close (Esc)", L"关闭 (Esc)"},
     // start screen
     {L"Откройте Markdown-файл", L"Open a Markdown file", L"打开 Markdown 文件"},
+    {L"Безымянный.md", L"Untitled.md", L"未命名.md"},
+    {L"Сохранить изменения в документе «%s»?", L"Save changes to %s?", L"是否保存对“%s”的更改？"},
     {L"Перетащите .md сюда или нажмите Ctrl+O", L"Drop a .md file here or press Ctrl+O", L"将 .md 文件拖到这里，或按 Ctrl+O"},
+    {L"Ctrl+N — новый документ", L"Ctrl+N — new document", L"Ctrl+N — 新建文档"},
+    {L"Ctrl+/ — исходник открытого файла", L"Ctrl+/ — source of the open file", L"Ctrl+/ — 查看已打开文件的源码"},
+    {L"Ctrl+\\ — недавние файлы", L"Ctrl+\\ — recent files", L"Ctrl+\\ — 最近文件"},
     {L"Недавние документы", L"Recent documents", L"最近打开的文档"},
     {L"Поиск по названию", L"Search by name", L"按名称搜索"},
     {L"Ничего не найдено", L"Nothing found", L"没有找到内容"},

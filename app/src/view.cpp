@@ -281,7 +281,7 @@ bool HScrollBarRect(uint32_t i, float* l, float* t, float* r, float* b, float* t
 int HScrollBlockAt(float px, float py, bool* onBar) {
     *onBar = false;
     size_t n = g.doc.blocks.size();
-    if (g.path.empty() || !n) return -1;
+    if (!g.HasDocument() || !n) return -1;
     float docY = py + g.scrollY;
     uint32_t first = FirstVisible(docY);
     for (uint32_t k : {first, first ? first - 1 : UINT32_MAX}) {  // a table's bar sits in the gap below it
@@ -301,7 +301,7 @@ int HScrollBlockAt(float px, float py, bool* onBar) {
 // zone; the last column's right border is included so a table can be widened past its natural width.
 int TableDividerAt(float px, float py, uint32_t* col) {
     *col = 0;
-    if (!g.editing || g.sourceView || g.path.empty() || g.doc.blocks.empty()) return -1;
+    if (!g.editing || g.sourceView || !g.HasDocument() || g.doc.blocks.empty()) return -1;
     float docY = py + g.scrollY;
     for (uint32_t k = FirstVisible(docY); k < g.doc.blocks.size(); k++) {
         const Block& b = g.doc.blocks[k];
@@ -602,7 +602,7 @@ const float kAnchorGap = 24.f;  // where the heading's link icon sits, left of t
 
 // the <summary> line under the pointer (-1 = none): clicking it folds the <details> open or shut
 int SummaryAt(float px, float py) {
-    if (g.path.empty() || g.Y.size() != g.doc.blocks.size()) return -1;
+    if (!g.HasDocument() || g.Y.size() != g.doc.blocks.size()) return -1;
     float vh = ViewH();
     size_t n = g.doc.blocks.size();
     for (uint32_t i = FirstVisible(g.scrollY); i < n; i++) {
@@ -628,7 +628,7 @@ void ToggleDetails(uint32_t i) {
 // the heading under the pointer, and whether the pointer is on its link icon rather than on the text
 int HeadingAt(float px, float py, bool* onIcon) {
     if (onIcon) *onIcon = false;
-    if (g.path.empty() || g.Y.size() != g.doc.blocks.size()) return -1;
+    if (!g.HasDocument() || g.Y.size() != g.doc.blocks.size()) return -1;
     float vh = ViewH();
     size_t n = g.doc.blocks.size();
     for (uint32_t i = FirstVisible(g.scrollY); i < n; i++) {
@@ -665,7 +665,7 @@ bool TaskBoxRect(uint32_t i, float* l, float* t, float* r, float* b) {
 // the task box under the pointer (its block, -1 = none), with a little room around it: a 15 px target is small
 int TaskAt(float px, float py) {
     const std::vector<Task>& ts = g.doc.tasks;
-    if (g.path.empty() || ts.empty() || g.Y.size() != g.doc.blocks.size()) return -1;
+    if (!g.HasDocument() || ts.empty() || g.Y.size() != g.doc.blocks.size()) return -1;
     const float kSlack = 3.f;
     uint32_t first = FirstVisible(std::max(0.f, py + g.scrollY - 32.f));
     auto it = std::lower_bound(ts.begin(), ts.end(), first, [](const Task& t, uint32_t bi) { return t.block < bi; });
@@ -1068,7 +1068,7 @@ static void RedrawDocRect(float l, float t, float r, float b) {
 
 // what stays in place while the document scrolls
 static void DrawChrome() {
-    if (!g.path.empty()) DrawScrollbar();
+    if (g.HasDocument()) DrawScrollbar();
     DrawSettingsButton();  // under the outline drawer: in a narrow window the drawer may cover it (and takes the click)
     DrawEditChrome(0);     // edit mode's bar, a strip over the top of the document (it covers the corners), the pencil
     DrawToc();             // the drawer over them all; docked, the panel is beside them
@@ -1085,7 +1085,7 @@ static void DrawChrome() {
     } else if (g.focusLink >= 0 && (size_t)g.focusLink < g.doc.links.size()) pill = &g.doc.links[g.focusLink];
     float pillR = -1.f;
     if (pill) {
-        float x = g.path.empty() ? 10.f : DocLeft() + 10.f;
+        float x = !g.HasDocument() ? 10.f : DocLeft() + 10.f;
         pillR = x + DrawPill(*pill, x, ViewH() - 40.f, false);
     }
     if (!g.toast.empty() && GetTickCount() < g.toastUntil) {
@@ -1169,7 +1169,7 @@ FrameKey CurrentKey() {
     k.tocBtnHot = g.tocBtnHot;
     k.settingsBtnHot = g.settingsBtnHot;
     k.draggingThumb = g.draggingThumb;
-    k.home = g.path.empty();
+    k.home = !g.HasDocument();
     k.editing = g.editing;
     k.caretVisible = g.caretVisible;
     k.pencilHot = g.pencilHot;
@@ -1345,7 +1345,7 @@ void Render() {
     FrameKey k = CurrentKey();
     k.scrollY = g.scrollY;
     g.canvas->Begin();
-    if (g.sourceView && !g.path.empty()) {
+    if (g.sourceView && g.HasDocument()) {
         g.framesFull++;
         g.canvas->Clear(P_BG);
         DrawSourceView();
@@ -1355,7 +1355,7 @@ void Render() {
     } else {
         g.framesFull++;
         g.canvas->Clear(P_BG);
-        if (g.path.empty()) DrawHome();
+        if (!g.HasDocument()) DrawHome();
         else DrawDocumentBand(0, ViewH());
         DrawChrome();
     }
@@ -1460,7 +1460,7 @@ static int LinkOfRuns(uint32_t p, uint32_t runOff, uint32_t runCount) {
 
 int LinkAt(float px, float py) {
     DocHit h;
-    if (g.path.empty() || !HitTestDocAt(px, py, &h) || !h.inside || h.block < 0 || h.under == UINT32_MAX) return -1;
+    if (!g.HasDocument() || !HitTestDocAt(px, py, &h) || !h.inside || h.block < 0 || h.under == UINT32_MAX) return -1;
     // the character HitTestPoint found under the point, in the block and cell under it (pos is past it after a trailing
     // hit, and at a block's left edge pos - 1 would be the end of the block above, a link there not under the point)
     const Block& b = g.doc.blocks[h.block];
@@ -1474,7 +1474,7 @@ int LinkAt(float px, float py) {
 
 int ImageAt(float px, float py) {
     size_t n = g.doc.blocks.size();
-    if (g.path.empty() || !n) return -1;
+    if (!g.HasDocument() || !n) return -1;
     float docY = py + g.scrollY;
     uint32_t i = FirstVisible(docY);
     if (i >= n || g.Y[i] > docY || g.doc.blocks[i].kind != BK_IMAGE || !g.cache[i]) return -1;
@@ -1485,7 +1485,7 @@ int ImageAt(float px, float py) {
 
 int CodeBlockAt(float px, float py, bool* onCopyButton) {
     *onCopyButton = false;
-    if (g.path.empty() || g.doc.blocks.empty()) return -1;
+    if (!g.HasDocument() || g.doc.blocks.empty()) return -1;
     float docY = py + g.scrollY;
     uint32_t i = FirstVisible(docY);
     if (i >= g.doc.blocks.size() || g.Y[i] > docY || g.doc.blocks[i].kind != BK_CODE || !g.cache[i]) return -1;
@@ -1815,7 +1815,7 @@ static uint32_t LineEdge(uint32_t pos, int dir) {
 }
 
 bool KeySelect(unsigned vk, bool ctrl, bool shift) {
-    if (!shift || g.path.empty() || g.doc.blocks.empty() || g.findOpen || g.editing) return false;
+    if (!shift || !g.HasDocument() || g.doc.blocks.empty() || g.findOpen || g.editing) return false;
     uint32_t pos = g.selFocus;
     if (!g.caretOn && !HasSelection()) {  // start where the reader is looking, not at a document top far above
         float cx, dy, h;

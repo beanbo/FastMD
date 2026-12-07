@@ -52,6 +52,7 @@
 #include "doc.h"
 #include "editcore.h"
 #include "editfile.h"
+#include "html.h"
 #include "map_sweep.h"
 #include "../third_party/md4c/md4c.h"  // span type names in the dump
 
@@ -1449,6 +1450,33 @@ void RecoveryTests(FileFixture& fx) {
     SetAnsiCodePageForTests(GetACP());
 }
 
+void ClipboardHtmlTests() {
+    auto paste = [](const std::string& fragment, const std::string& prefix = "<html><body>outside<!--StartFragment-->",
+                    const std::string& suffix = "<!--EndFragment-->outside</body></html>", const char* eol = "\r\n") {
+        auto header = [eol](size_t html, size_t end, size_t first, size_t last) {
+            char text[160];
+            snprintf(text, sizeof text, "Version:1.0%sStartHTML:%010zu%sEndHTML:%010zu%sStartFragment:%010zu%sEndFragment:%010zu%s",
+                     eol, html, eol, end, eol, first, eol, last, eol);
+            return std::string(text);
+        };
+        size_t html = header(0, 0, 0, 0).size(), first = html + prefix.size(), last = first + fragment.size();
+        std::string data = header(html, last + suffix.size(), first, last) + prefix + fragment + suffix;
+        data.resize(data.size() + 8, '\0');
+        return HtmlClipboardToMarkdown(data.data(), data.size());
+    };
+    Check(paste("<b>你好</b>") == L"**你好**", "HTML paste: byte offsets, a short selection and clipboard padding");
+    Check(paste("tiny", "", "") == L"tiny", "HTML paste: a selection without surrounding tags");
+    Check(paste("<i>x</i>", "", "", "\r") == L"*x*" && paste("<i>x</i>", "", "", "\n") == L"*x*", "HTML paste: CR and LF headers");
+    Check(paste("<a href=\"https://example.org/a b\">guide</a>") == L"[guide](<https://example.org/a b>)", "HTML paste: hyperlink destination");
+    Check(paste("<blockquote><p>First</p><p>Second<br>line</p></blockquote>") == L"> First\n>\n> Second\n> line", "HTML paste: each quote line");
+    Check(paste("<pre><code>a\n\n\n  b &lt; c  </code></pre>") == L"```\na\n\n\n  b < c  \n```", "HTML paste: fenced code preserves whitespace and entities");
+    Check(paste("<ol><li>A<ol><li>B</li></ol></li><li>C</li></ol>") == L"1. A\n  1. B\n2. C", "HTML paste: nested ordered lists");
+    std::string tagged = "Version:1.0\r\nStartFragment:-1\r\nEndFragment:-1\r\n<html>outside<!--StartFragment-->inside<!--EndFragment--></html>";
+    Check(HtmlClipboardToMarkdown(tagged.data(), tagged.size()) == L"inside", "HTML paste: fragment markers without offsets");
+    std::string unknown = "Version:1.0\r\nStartFragment:-1\r\n<html>outside</html>";
+    Check(HtmlClipboardToMarkdown(unknown.data(), unknown.size()).empty(), "HTML paste: plain-text fallback without a selection");
+}
+
 void EditFileTests() {
     FileFixture fx;
     DiskState d;
@@ -1659,6 +1687,7 @@ int wmain(int argc, wchar_t** argv) {
     UnitTests();
     UndoTests();
     EditFileTests();
+    ClipboardHtmlTests();
     for (const std::wstring& f : ListFiles(cases, L"*.txt")) RunCaseFile(f);
     if (sweep) Sweep(corpus);
     printf("%s: %d checks, %d failures, %.2f s\n", g_failures ? "FAIL" : "PASS", g_checks, g_failures,
