@@ -2,7 +2,7 @@
 
 English · [Русский](README.ru.md)
 
-**~66 ms** from launch to a rendered document (medium.md, 53 KB). That is faster than an empty, untuned Win32 window: in the 1.0.0 control run — 66.7 ms against 80.1 ms; in the run after the Mermaid work (21.09.2026) — 76–79 ms against the baseline's 95–102 ms. The absolute number depends on what the machine is busy with that day, which is why runs are always interleaved and it is the gap that carries the meaning.
+**49.4 ms** from launch to the first rendered frame for a 53 KB document in FastMD 1.4.0. The empty Win32 window measured 48.4 ms in the same interleaved run. For a 3.7 MB document, the medians were 50.5 and 47.3 ms. [Reference PC measurements](../bench/results/guard-v1.4.0.json)
 For comparison: Void opens its window in 1.4 s, VS Code in 1.1 s, Typora in 1.7 s (the details are in [../REPORT.md](../REPORT.md)).
 
 The stack: **C++20, Win32, DirectWrite, md4c**.
