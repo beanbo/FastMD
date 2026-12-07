@@ -1,7 +1,7 @@
 # FastMD 1.3.1
 
 *Release notes as published on 03.10.2026: <https://github.com/beanbo/FastMD/releases/tag/v1.3.1>. Release commands are
-at the end of `docs/RELEASE-1.0.0.md` (substitute the version). По-русски — ниже.*
+at the end of `docs/RELEASE-1.0.0.md` (substitute the version). The next release is [1.4.0](RELEASE-1.4.0.md). По-русски — ниже.*
 
 ---
 
