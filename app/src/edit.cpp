@@ -2465,7 +2465,8 @@ void Paste() {
             if (pics.empty() && !others) {
                 if (HANDLE hh = GetClipboardData(fmtHtml)) {  // web copy: keep <pre>/<code>/headings
                     if (const char* p = (const char*)GlobalLock(hh)) {
-                        htmlBytes.assign(p, GlobalSize(hh));
+                        const size_t bytes = GlobalSize(hh);
+                        if (bytes <= kMaxClipboardHtml) htmlBytes.assign(p, bytes);
                         GlobalUnlock(hh);
                     }
                 }
@@ -4577,7 +4578,8 @@ void EditContextMenu(int sx, int sy, bool keyboard) {
     AppendMenuW(m, MF_STRING | (sel ? 0 : MF_GRAYED), CMD_COPY, Tr(S_MENU_COPY));
     AppendMenuW(m, MF_STRING | (sel ? 0 : MF_GRAYED), CMD_COPY_MD, Tr(S_MENU_COPY_MD));
     const bool paste = IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(CF_HDROP) ||
-                       IsClipboardFormatAvailable(RegisterClipboardFormatW(L"FastMD Markdown"));
+                       IsClipboardFormatAvailable(RegisterClipboardFormatW(L"FastMD Markdown")) ||
+                       IsClipboardFormatAvailable(RegisterClipboardFormatW(L"HTML Format"));
     AppendMenuW(m, MF_STRING | (paste ? 0 : MF_GRAYED), CMD_PASTE, Tr(S_ED_MENU_PASTE));
     if (link >= 0) {  // on a link: its address, its removal, and opening it (§2.9)
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);

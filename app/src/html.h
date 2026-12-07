@@ -32,4 +32,5 @@ void AppendHtmlText(std::wstring& out, const wchar_t* s, size_t n);
 void AppendEntity(std::wstring& out, const wchar_t* s, size_t n);  // one entity, including '&' and ';'
 
 // CF_HTML clipboard payload → Markdown source (htmlpaste.cpp). Empty when the payload has no usable text.
+constexpr size_t kMaxClipboardHtml = 8u << 20;
 std::wstring HtmlClipboardToMarkdown(const char* data, size_t size);

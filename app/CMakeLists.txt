@@ -234,7 +234,7 @@ endif()
 #   pwsh -File tests/edit/run.ps1
 option(FASTMD_TESTS "Build the edit-mode unit tests" ON)
 if(FASTMD_TESTS)
-    add_executable(fastmd-edit-tests tests/edit/edit_tests.cpp src/editcore.cpp src/editops.cpp src/editfile.cpp src/parse.cpp src/html.cpp
+    add_executable(fastmd-edit-tests tests/edit/edit_tests.cpp src/editcore.cpp src/editops.cpp src/editfile.cpp src/parse.cpp src/html.cpp src/htmlpaste.cpp
         src/highlight.cpp src/util.cpp src/theme.cpp third_party/md4c/md4c.c)
     target_include_directories(fastmd-edit-tests PRIVATE ${CMAKE_BINARY_DIR}/generated src)
     target_compile_definitions(fastmd-edit-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX

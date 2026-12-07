@@ -176,6 +176,8 @@ bool AtomSplice(const std::wstring& src, AtomBinding&, int field, std::wstring_v
                 std::string* why);
 // A picture file as its destination from the document's folder (§8.8, UX-14): relative with '/' on the same volume,
 // else absolute with '/'; '%' written %25; the <…> form for blanks, parentheses, '<' and '>'.
+std::wstring MarkdownDestination(std::wstring_view url, bool path);
+std::wstring MarkdownCode(const std::wstring& text, bool block);
 std::wstring PictureDest(const std::wstring& docDir, const std::wstring& file);
 
 // ---- typing's check (§7.3 step 5): an ordinary character (none of the Markdown-significant ones) must render as
