@@ -46,6 +46,8 @@ text or as Markdown, Shift+arrows select, Ctrl+, settings, Ctrl+E open in an ext
 column width. Edit mode: double-click on text or F2; Esc or the X on the toolbar leaves it; edits are saved to the
 file automatically (Settings -> Autosave edits).
 Ctrl+/ switches between rendered Markdown and its source. Ctrl+\ opens the recent-files sidebar.
+Ctrl+N opens an empty draft. Use Ctrl+S to choose its filename. After an interruption, start FastMD without a
+file to recover a journaled draft. The rendered editor converts HTML selections from browsers to Markdown.
 
 The files beside the exe are loaded only when a document needs them: fastmd-svg.dll for SVG, fastmd-tex.dll for
 formulas, fastmd-mermaid.dll for diagrams, fastmd-preview.dll for the Explorer preview pane and thumbnails.
@@ -66,6 +68,8 @@ FastMD…» и подтвердить выбор в «Параметрах».
 Ctrl+Alt+←/→ ширина колонки. Режим правки: двойной щелчок по тексту или F2; выйти — Esc или ✕ на панели; правки
 сохраняются в файл сами (Настройки -> «Автосохранение правок»).
 Ctrl+/ переключает оформленный Markdown и исходник. Ctrl+\ открывает боковую панель с недавними файлами.
+Ctrl+N создаёт черновик. По Ctrl+S можно выбрать имя файла. После сбоя запустите FastMD без файла, чтобы
+восстановить черновик из журнала. В режиме правки с оформлением вставка из браузера преобразует HTML в Markdown.
 
 Библиотеки рядом с exe подгружаются только когда нужны: fastmd-svg.dll для SVG, fastmd-tex.dll для формул,
 fastmd-mermaid.dll для диаграмм, fastmd-preview.dll для панели просмотра и эскизов в Проводнике.
