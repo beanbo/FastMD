@@ -69,7 +69,7 @@ Q.update({"EDITING": 42, "EDIT_DIRTY": 43, "EDIT_CARET_SRC": 44, "EDIT_ANCHOR_SR
           "RELAYOUT_ALL": 64, "FRAME_STATS": 65, "RENDERS": 66, "EDIT_STATS": 67, "EDIT_CARET_VISIBLE": 68,
           "EDIT_CARET_PHASE": 69, "EDIT_POPUP_STATE": 70, "EDIT_ATOM": 71, "EDIT_STRIP": 72, "EDIT_RAW": 73,
           "EDIT_BUBBLE": 74, "EDIT_COLLAPSE": 75, "TSF": 76})
-Q.update(SOURCE_VIEW=77, TABLE_COL_W=78, TABLE_DIVIDER=79, FONT_SET=80)
+Q.update(SOURCE_VIEW=77, TABLE_COL_W=78, TABLE_DIVIDER=79, FONT_SET=80, UNTITLED=81)
 FP_NEXT, FP_CASE = 7, 3  # FindPart
 US_CHECKING, US_LATEST, US_AVAILABLE, US_CHECK_FAILED = 1, 2, 3, 7  # UpdateStatus
 ACCENT = (0x09, 0x69, 0xDA)  # P_ACCENT, light theme
@@ -6509,6 +6509,136 @@ def test_sidebar_and_fonts():
 
 
 
+def test_html_clipboard():
+    doc = OUT / "html-clipboard.md"
+    doc.write_bytes(b"")
+    prefix = b"<html><body>before<!--StartFragment-->"
+    fragment = b"<b>Hi</b>"
+    suffix = b"<!--EndFragment-->after</body></html>"
+    template = b"Version:1.0\r\nStartHTML:%010d\r\nEndHTML:%010d\r\nStartFragment:%010d\r\nEndFragment:%010d\r\n"
+    start = len(template % (0, 0, 0, 0))
+    first = start + len(prefix)
+    last = first + len(fragment)
+    data = template % (start, last + len(suffix), first, last) + prefix + fragment + suffix + b"\0"
+    proc, h = launch_edit(doc)
+    try:
+        cmd(h, "EDIT_TOGGLE")
+        html_format = u32.RegisterClipboardFormatW("HTML Format")
+        ok = check("HTML and Unicode clipboard formats published", clipboard_formats([
+            (html_format, data), (13, "Hi\0".encode("utf-16-le"))]))
+        keys(h, [ord("V"), ord("S")], ctrl=True)
+        ok &= check("short HTML paste saves exactly the selected Markdown", doc.read_bytes() == b"**Hi**")
+    finally:
+        close_edit(proc, h)
+    proc, h = launch_edit(doc)
+    try:
+        cmd(h, "EDIT_TOGGLE")
+        ok &= check("saved HTML paste reopens for editing", q(h, "EDITING") == 1 and q(h, "SRC_HASH") == src_hash("**Hi**"))
+    finally:
+        close_edit(proc, h)
+    return ok
+
+
+def test_new_document():
+    saved = OUT / "new-saved.md"
+    existing = OUT / "new-existing.md"
+    existing.write_bytes(b"original")
+    env = {"FASTMD_SAVE_AS": str(saved), "FASTMD_TEST_ANSWER": "leave:cancel"}
+    proc, h = launch_edit(existing, env)
+    try:
+        keys(h, [ord("N")], ctrl=True)
+        ok = check("Ctrl+N opens an empty draft for editing", q(h, "UNTITLED") == q(h, "EDITING") == 1 and q(h, "SRC_LEN") == 0)
+        type_text(h, "draft")
+        post(h, WM_CLOSE)
+        ok &= check("cancel close preserves the draft", proc.poll() is None and q(h, "SRC_HASH") == src_hash("draft") and q(h, "EDIT_DIRTY"))
+        keys(h, [ord("S")], ctrl=True)
+        ok &= check("first Ctrl+S writes the draft under the chosen name", not q(h, "UNTITLED") and saved.read_bytes() == b"draft")
+        type_text(h, " saved")
+        ok &= check("autosave resumes after the first Save As", wait_for(lambda: saved.read_bytes() == b"draft saved"))
+        keys(h, [ord("N")], ctrl=True)
+        cmd(h, "BACK")
+        ok &= check("Back from an empty draft opens the previous file", title_of(h).startswith(saved.name) and not q(h, "UNTITLED"))
+        cmd(h, "FORWARD")
+        ok &= check("history contains no virtual draft filename", title_of(h).startswith(saved.name))
+        keys(h, [0xBF], ctrl=True)
+        keys(h, [VK["end"]], ctrl=True)
+        type_text(h, " again")
+        keys(h, [0xBF], ctrl=True)
+        ok &= check("source edits autosave after switching from a draft to a file",
+                    wait_for(lambda: saved.read_bytes() == b"draft saved again") and not q(h, "SOURCE_VIEW"))
+    finally:
+        close_edit(proc, h)
+    return ok
+
+
+def test_draft_recovery():
+    # One live window and one interrupted writer in the same isolated profile.
+    profile = DATA / "draft-recovery"
+    profile.mkdir(parents=True, exist_ok=True)
+    saved = OUT / "restored-draft.md"
+    env = {"FASTMD_DATA": str(profile), "FASTMD_SAVE_AS": str(saved), "FASTMD_TEST_ANSWER": "leave:no"}
+    journals = lambda: list((profile / "recovery").glob("*.unsaved"))
+    live, first = launch_edit(None, env)
+    try:
+        keys(first, [ord("N")], ctrl=True)
+        type_text(first, "still in use")
+        ok = check("live draft has its own recovery journal", wait_for(lambda: len(journals()) == 1, 7))
+        proc, h = launch_edit(None, env)
+        try:
+            ok &= check("home skips a draft still open in another window", q(h, "EDIT_STRIP") == 0)
+            keys(h, [ord("N"), ord("N")], ctrl=True)
+            type_text(h, "interrupted second draft")
+            ok &= check("second draft is journaled independently", wait_for(lambda: len(journals()) == 2, 7))
+        finally:
+            proc.kill()
+            proc.wait(5)
+        proc, h = launch_edit(None, env)
+        try:
+            ok &= check("home offers the interrupted second draft immediately", not q(h, "UNTITLED") and q(h, "EDIT_STRIP") == STRIP["RECOVERY"])
+            button = q(h, "EDIT_TOOL", CMD["RECOVERY_RESTORE"])
+            if button > 0:
+                click(h, button & 0xFFFF, button >> 16)
+            ok &= check("clicking Restore on home opens the exact text as an unsaved draft", button > 0 and
+                        q(h, "UNTITLED") == q(h, "EDIT_DIRTY") == 1 and
+                        q(h, "SRC_HASH") == src_hash("interrupted second draft"))
+            keys(h, [ord("S")], ctrl=True)
+            ok &= check("restored draft saves normally and leaves the other window's journal",
+                        saved.is_file() and saved.read_bytes() == b"interrupted second draft" and len(journals()) == 1)
+        finally:
+            close_edit(proc, h)
+    finally:
+        close_and_wait(live, first)
+    return ok
+
+
+def test_welcome_hints():
+    # A fresh profile displays the empty welcome screen in both sizes.
+    key = REGKEY + "-welcome"
+    env = {"FASTMD_DATA": str(DATA / "welcome"), "FASTMD_REGKEY": key}
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as settings:
+        winreg.SetValueEx(settings, "Language", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(settings, "UpdateCheck", 0, winreg.REG_DWORD, 0)
+    ok = True
+    try:
+        for width, rows in ((440, 4), (900, 2)):
+            proc, h = launch_edit(None, env, size=f"--size={width}x480")
+            try:
+                img = shot(h, f"welcome-hints-{width}").convert("L")
+                # Text is dark, the rounded border is pale. Count separate lines below the title.
+                mask = img.point(lambda value: 255 if value < 135 else 0)
+                area = mask.crop((0, int(img.height * .42), img.width, int(img.height * .8)))
+                visible = [area.crop((0, y, area.width, y + 1)).getbbox() is not None for y in range(area.height)]
+                lines = sum(v and (i == 0 or not visible[i - 1]) for i, v in enumerate(visible))
+                box = area.getbbox()
+                ok &= check(f"Russian welcome hints fit in {rows} rows at {width}px",
+                            box and box[0] > 10 and box[2] < img.width - 10 and lines == rows, f"{lines} lines, {box}")
+            finally:
+                close_and_wait(proc, h)
+    finally:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+    return ok
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     reset_profile()
@@ -6556,7 +6686,9 @@ def main():
              ("edit_race_images", test_edit_race_images), ("edit_bubble", test_edit_bubble),
              ("edit_review4_data", test_edit_review4_data), ("edit_review4_typing", test_edit_review4_typing),
              ("edit_review4_preview", test_edit_review4_preview), ("review4_reading", test_review4_reading),
-             ("edit_phantom_kept", test_edit_phantom_kept), ("recovery_scanner", test_recovery_scanner)]
+             ("edit_phantom_kept", test_edit_phantom_kept), ("recovery_scanner", test_recovery_scanner),
+             ("edit_new_document", test_new_document), ("edit_draft_recovery", test_draft_recovery),
+             ("edit_html_clipboard", test_html_clipboard), ("welcome_hints", test_welcome_hints)]
     only = [n for n in os.environ.get("FASTMD_ONLY", "").split(",") if n]  # e.g. FASTMD_ONLY=update,settings
     for name, t in tests:
         if not only or name in only:
