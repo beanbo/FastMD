@@ -4,6 +4,15 @@
 
 Format: [version] — date — what changed. Plans are in [docs/PLAN.md](docs/PLAN.en.md).
 
+## [1.4.0] — 07.12.2026
+
+- **Markdown source.** Ctrl+/ switches between rendered and source editing. Both share undo, autosave and recovery. Source search and clipboard commands include the literal markup.
+- **Navigation and tables.** Ctrl+\\ opens recent files in the sidebar. Drag column dividers in the rendered editor to set widths for an individual table for the current session.
+- **Language and appearance.** Added a Simplified Chinese interface, Microsoft YaHei, Microsoft Pinyin input in both editors, three themes and an orange icon with a transparent background.
+- **Performance.** Faster keyword lookup reduces parsing time on long lines of code.
+
+[Downloads](https://github.com/beanbo/FastMD/releases/tag/v1.4.0) · [Release notes](docs/RELEASE-1.4.0.md#english)
+
 ## [1.3.1] — 03.10.2026
 
 [Release on GitHub](https://github.com/beanbo/FastMD/releases/tag/v1.3.1): zip, installer and hashes. The keyboard
