@@ -30,11 +30,6 @@ namespace {
 HMODULE g_module = nullptr;
 LONG g_objects = 0, g_locks = 0;
 const wchar_t* kWndClass = L"FastMDPreviewView";
-const wchar_t* kClsidText = L"{6F1A2C34-9B84-4B0E-9F6D-1C2E0A7B5D41}";
-const wchar_t* kThumbClsidText = L"{6F1A2C35-9B84-4B0E-9F6D-1C2E0A7B5D41}";
-
-std::wstring GuidText() { return kClsidText; }
-std::wstring ThumbGuidText() { return kThumbClsidText; }
 
 // ---------------------------------------------------------------------------------------- the drawing window
 // The engine keeps one document in the global App state, which is exactly what a preview needs: one file at a time.
@@ -466,14 +461,149 @@ struct Factory final : IClassFactory {
 Factory g_factory;
 Factory g_thumbFactory;
 
-bool SetKey(const wchar_t* path, const wchar_t* name, const std::wstring& value) {
-    HKEY k = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, path, 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS)
+struct HandlerRegistration {
+    const wchar_t* iid;
+    const wchar_t* clsid;
+    const wchar_t* name;
+    bool preview;
+};
+
+constexpr HandlerRegistration kHandlers[] = {
+    {L"{8895b1c6-b41f-4c1c-a562-0d564250836f}", L"{6F1A2C34-9B84-4B0E-9F6D-1C2E0A7B5D41}",
+     L"FastMD Preview Handler", true},
+    {L"{e357fccd-a995-4576-b01f-234630154e96}", L"{6F1A2C35-9B84-4B0E-9F6D-1C2E0A7B5D41}",
+     L"FastMD Thumbnail Provider", false},
+};
+constexpr const wchar_t* kExtensions[] = {L".md", L".markdown", L".mdown", L".mkd", L".mdx"};
+constexpr const wchar_t* kClasses = L"Software\\Classes\\";
+constexpr const wchar_t* kPreviewHandlers = L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers";
+constexpr DWORD kUnexpandedString = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+
+bool Missing(LSTATUS status) {
+    return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
+}
+
+bool SameText(const wchar_t* a, const wchar_t* b) {
+    return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
+}
+
+bool SetKey(const wchar_t* path, const wchar_t* name, const wchar_t* value) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER, path, name, REG_SZ, value,
+                          (DWORD)((wcslen(value) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+
+enum class Slot { Vacant, FastMD, Occupied, Unreadable };
+
+Slot ReadSlot(HKEY root, const wchar_t* path, const wchar_t* clsid) {
+    wchar_t current[39]{};
+    DWORD size = sizeof(current);
+    LSTATUS status = RegGetValueW(root, path, nullptr, kUnexpandedString, nullptr, current, &size);
+    if (Missing(status) || (status == ERROR_SUCCESS && size <= sizeof(wchar_t) && !current[0]))
+        return Slot::Vacant;
+    if (status == ERROR_SUCCESS && SameText(current, clsid)) return Slot::FastMD;
+    if (status == ERROR_SUCCESS || status == ERROR_MORE_DATA || status == ERROR_UNSUPPORTED_TYPE)
+        return Slot::Occupied;
+    return Slot::Unreadable;
+}
+
+std::wstring SlotPath(const wchar_t* ext, const HandlerRegistration& handler) {
+    return std::wstring(kClasses) + ext + L"\\shellex\\" + handler.iid;
+}
+
+bool OtherShellHandler(const wchar_t* ext, const HandlerRegistration& handler) {
+    // Ask the shell about the effective association, including the user's choice of editor.
+    wchar_t current[39]{};
+    DWORD size = (DWORD)std::size(current);
+    HRESULT hr = AssocQueryStringW(ASSOCF_NOTRUNCATE, ASSOCSTR_SHELLEXTENSION, ext, handler.iid, current, &size);
+    if (hr == E_POINTER || (hr == S_OK && current[0] && !SameText(current, handler.clsid))) return true;
+
+    // A configured handler can be present without a usable COM server. Preserve the underlying entries as well.
+    const std::wstring suffix = std::wstring(L"\\shellex\\") + handler.iid;
+    auto other = [&](const std::wstring& key) {
+        Slot owner = ReadSlot(HKEY_CLASSES_ROOT, (key + suffix).c_str(), handler.clsid);
+        return owner == Slot::Occupied || owner == Slot::Unreadable;
+    };
+    if (other(std::wstring(L"SystemFileAssociations\\") + ext)) return true;
+    wchar_t progid[256]{};
+    size = sizeof(progid);
+    LSTATUS status = RegGetValueW(HKEY_CLASSES_ROOT, ext, nullptr, kUnexpandedString, nullptr, progid, &size);
+    return status == ERROR_SUCCESS && progid[0] && other(progid);
+}
+
+bool RegisterSlot(const wchar_t* ext, const HandlerRegistration& handler) {
+    const std::wstring path = SlotPath(ext, handler);
+    Slot user = ReadSlot(HKEY_CURRENT_USER, path.c_str(), handler.clsid);
+    if (user != Slot::Vacant) return user != Slot::Unreadable;
+    Slot machine = ReadSlot(HKEY_LOCAL_MACHINE, path.c_str(), handler.clsid);
+    if (machine == Slot::Unreadable) return false;
+    if (machine == Slot::Occupied || OtherShellHandler(ext, handler)) return true;
+
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                        nullptr, &key, nullptr) != ERROR_SUCCESS)
         return false;
-    LONG r = RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)value.c_str(),
-                            (DWORD)((value.size() + 1) * sizeof(wchar_t)));
-    RegCloseKey(k);
-    return r == ERROR_SUCCESS;
+    user = ReadSlot(key, nullptr, handler.clsid);
+    bool ok = user != Slot::Unreadable;
+    if (user == Slot::Vacant)
+        ok = RegSetValueExW(key, nullptr, 0, REG_SZ, (const BYTE*)handler.clsid,
+                            (DWORD)((wcslen(handler.clsid) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    RegCloseKey(key);
+    return ok;
+}
+
+bool UnregisterSlot(const wchar_t* ext, const HandlerRegistration& handler) {
+    const std::wstring path = SlotPath(ext, handler);
+    Slot user = ReadSlot(HKEY_CURRENT_USER, path.c_str(), handler.clsid);
+    if (user != Slot::FastMD) return user != Slot::Unreadable;
+
+    HKEY key = nullptr;
+    LSTATUS status = RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
+    if (status != ERROR_SUCCESS) return Missing(status);
+    // Delete just our default value. Other values and children can belong to another application.
+    user = ReadSlot(key, nullptr, handler.clsid);
+    if (user == Slot::FastMD) status = RegDeleteValueW(key, nullptr);
+    RegCloseKey(key);
+    return user != Slot::Unreadable && (status == ERROR_SUCCESS || Missing(status));
+}
+
+std::wstring ClassPath(const HandlerRegistration& handler) {
+    return std::wstring(kClasses) + L"CLSID\\" + handler.clsid;
+}
+
+bool RegisterHandler(const HandlerRegistration& handler, const wchar_t* dll) {
+    const std::wstring clsid = ClassPath(handler), server = clsid + L"\\InprocServer32";
+    bool ok = SetKey(clsid.c_str(), nullptr, handler.name);
+    ok &= SetKey(server.c_str(), nullptr, dll);
+    ok &= SetKey(server.c_str(), L"ThreadingModel", L"Apartment");
+    if (handler.preview) {
+        ok &= SetKey(clsid.c_str(), L"AppID", L"{534A1E02-D58F-44f0-B58B-36CBED287C7C}");
+        ok &= SetKey(kPreviewHandlers, handler.clsid, handler.name);
+    }
+    if (!ok) return false;
+    for (const wchar_t* ext : kExtensions) ok &= RegisterSlot(ext, handler);
+    return ok;
+}
+
+bool UnregisterHandler(const HandlerRegistration& handler, const wchar_t* dll) {
+    const std::wstring clsid = ClassPath(handler), server = clsid + L"\\InprocServer32";
+    wchar_t registered[MAX_PATH]{};
+    DWORD size = sizeof(registered);
+    LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, server.c_str(), nullptr, kUnexpandedString, nullptr,
+                                  registered, &size);
+    // A /noassoc install may coexist with a registered portable copy. Its DLL owns that registration.
+    if (Missing(status) || status == ERROR_MORE_DATA || status == ERROR_UNSUPPORTED_TYPE) return true;
+    if (status != ERROR_SUCCESS) return false;
+    if (!SameText(registered, dll)) return true;
+
+    bool ok = true;
+    for (const wchar_t* ext : kExtensions) ok &= UnregisterSlot(ext, handler);
+    if (!ok) return false;
+    if (handler.preview) {
+        status = RegDeleteKeyValueW(HKEY_CURRENT_USER, kPreviewHandlers, handler.clsid);
+        if (status != ERROR_SUCCESS && !Missing(status)) return false;
+    }
+    status = RegDeleteTreeW(HKEY_CURRENT_USER, clsid.c_str());
+    return status == ERROR_SUCCESS || Missing(status);
 }
 }  // namespace
 
@@ -499,49 +629,20 @@ extern "C" HRESULT __stdcall DllCanUnloadNow() {
     return (g_objects == 0 && g_locks == 0) ? S_OK : S_FALSE;
 }
 
-// Per-user registration: the CLSID, the .md association's preview handler, and the list Windows shows in its own
-// settings. FastMD.exe --register-preview calls this; nothing here needs administrator rights.
 extern "C" HRESULT __stdcall DllRegisterServer() {
     wchar_t dll[MAX_PATH];
-    if (!GetModuleFileNameW(g_module, dll, MAX_PATH)) return E_FAIL;
-    std::wstring clsid = L"Software\\Classes\\CLSID\\" + GuidText();
-    bool ok = SetKey(clsid.c_str(), nullptr, L"FastMD Preview Handler");
-    ok &= SetKey((clsid + L"\\InprocServer32").c_str(), nullptr, dll);
-    ok &= SetKey((clsid + L"\\InprocServer32").c_str(), L"ThreadingModel", L"Apartment");
-    ok &= SetKey(clsid.c_str(), L"AppID", L"{534A1E02-D58F-44f0-B58B-36CBED287C7C}");  // prevhost, as Windows wants
-    for (const wchar_t* ext : {L".md", L".markdown", L".mdown", L".mkd", L".mdx"}) {
-        std::wstring key = std::wstring(L"Software\\Classes\\") + ext + L"\\shellex\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-        ok &= SetKey(key.c_str(), nullptr, GuidText());
-    }
-    ok &= SetKey(L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers", GuidText().c_str(),
-                 L"FastMD Preview Handler");
-    // thumbnails (plan 5.3): a class of its own, with no AppID - the shell hosts it where it sees fit
-    std::wstring thumb = L"Software\\Classes\\CLSID\\" + ThumbGuidText();
-    ok &= SetKey(thumb.c_str(), nullptr, L"FastMD Thumbnail Provider");
-    ok &= SetKey((thumb + L"\\InprocServer32").c_str(), nullptr, dll);
-    ok &= SetKey((thumb + L"\\InprocServer32").c_str(), L"ThreadingModel", L"Apartment");
-    for (const wchar_t* ext : {L".md", L".markdown", L".mdown", L".mkd", L".mdx"}) {
-        std::wstring key = std::wstring(L"Software\\Classes\\") + ext +
-                           L"\\shellex\\{e357fccd-a995-4576-b01f-234630154e96}";
-        ok &= SetKey(key.c_str(), nullptr, ThumbGuidText());
-    }
+    DWORD length = GetModuleFileNameW(g_module, dll, MAX_PATH);
+    if (!length || length >= MAX_PATH) return E_FAIL;
+    bool ok = true;
+    for (const auto& handler : kHandlers) ok &= RegisterHandler(handler, dll);
     return ok ? S_OK : E_FAIL;
 }
 
 extern "C" HRESULT __stdcall DllUnregisterServer() {
-    std::wstring clsid = L"Software\\Classes\\CLSID\\" + GuidText();
-    RegDeleteTreeW(HKEY_CURRENT_USER, clsid.c_str());
-    for (const wchar_t* ext : {L".md", L".markdown", L".mdown", L".mkd", L".mdx"}) {
-        std::wstring key = std::wstring(L"Software\\Classes\\") + ext + L"\\shellex\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-        RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
-    }
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers",
-                       GuidText().c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\Classes\\CLSID\\" + ThumbGuidText()).c_str());
-    for (const wchar_t* ext : {L".md", L".markdown", L".mdown", L".mkd", L".mdx"}) {
-        std::wstring key = std::wstring(L"Software\\Classes\\") + ext +
-                           L"\\shellex\\{e357fccd-a995-4576-b01f-234630154e96}";
-        RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
-    }
-    return S_OK;
+    wchar_t dll[MAX_PATH];
+    DWORD length = GetModuleFileNameW(g_module, dll, MAX_PATH);
+    if (!length || length >= MAX_PATH) return E_FAIL;
+    bool ok = true;
+    for (const auto& handler : kHandlers) ok &= UnregisterHandler(handler, dll);
+    return ok ? S_OK : E_FAIL;
 }

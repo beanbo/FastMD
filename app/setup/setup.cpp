@@ -185,10 +185,7 @@ int Install() {
         RegSetValueExW(k, L"EstimatedSize", 0, REG_DWORD, (const BYTE*)&size, sizeof(size));
         RegCloseKey(k);
     }
-    if (associate) {
-        RunAndWait(exe, L"--register-quiet", true);     // .md handler in HKCU, no dialog
-        RunAndWait(exe, L"--register-preview", true);   // and the preview pane in Explorer
-    }
+    if (associate) RunAndWait(exe, L"--register-quiet", true);  // includes the Explorer handlers
     if (!g_silent) {
         Say(L"FastMD", (L"FastMD " FASTMD_VERSION_WSTR L" установлен.\n\n" + dir +
                         L"\n\nЯрлык добавлен в меню «Пуск». Удалить можно в «Параметры → Приложения».")
@@ -198,24 +195,19 @@ int Install() {
     return 0;
 }
 
-void DeleteDirRecursive(const std::wstring& dir) {
-    WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            std::wstring name = fd.cFileName;
-            if (name == L"." || name == L"..") continue;
-            std::wstring full = dir + L"\\" + name;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) DeleteDirRecursive(full);
-            else DeleteFileW(full.c_str());
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
+void RemoveInstalledFiles(const std::wstring& dir) {
+    for (const auto& item : kPayload) {
+        const std::wstring path = dir + L"\\" + item.name;
+        DeleteFileW(path.c_str());
+        DeleteFileW((path + L".old").c_str());  // upgrades can rename a file that is still in use
     }
+    DeleteFileW((dir + L"\\FastMD-Setup.exe").c_str());
     RemoveDirectoryW(dir.c_str());
 }
 
 int Uninstall() {
     std::wstring dir = InstallDir();
+    if (dir.empty()) return 1;
     // The uninstaller cannot delete the folder it is running from, so it moves itself out first: a copy in %TEMP%
     // does the work and then asks Windows to remove that copy at the next boot.
     wchar_t self[MAX_PATH] = L"";
@@ -240,11 +232,13 @@ int Uninstall() {
     bool ours = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\FastMD.Markdown\\shell\\open\\command", nullptr,
                              RRF_RT_REG_SZ, nullptr, cmd, &n) == ERROR_SUCCESS &&
                 StrStrIW(cmd, dir.c_str()) != nullptr;
-    if (ours && GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) RunAndWait(exe, L"--unregister", true);
-    if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) RunAndWait(exe, L"--unregister-preview", true);
+    // --unregister also removes our Explorer handlers. The DLL checks its registered path even for a preview-only
+    // installation, and leaves each extension slot alone if another handler owns it now.
+    if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES)
+        RunAndWait(exe, ours ? L"--unregister" : L"--unregister-preview", true);
     DeleteFileW(ShortcutPath().c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, kUninstallKey);
-    DeleteDirRecursive(dir);                                   // the whole install folder, setup exe included
+    RemoveInstalledFiles(dir);
     MoveFileExW(self, nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);   // and this copy in %TEMP% at the next boot
     Say(L"FastMD", L"FastMD удалён.");
     return 0;
