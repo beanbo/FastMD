@@ -277,7 +277,7 @@
 Разделение достигнуто (движок живёт в двух разных бинарниках и не знает про окно), лишней библиотеки не появилось.
 
 **5.2 Preview handler.** Сделано 21.09.2026 (`app/preview/preview.cpp`).
-- In-proc COM-сервер (`IPreviewHandler`, `IInitializeWithStream`, `IInitializeWithFile`, `IObjectWithSite`, `IOleWindow`,
+- In-proc COM-сервер (`IPreviewHandler`, `IInitializeWithFile`, `IObjectWithSite`, `IOleWindow`,
   `IPreviewHandlerVisuals`), Проводник хостит его в `prevhost.exe`.
 - **Замер: 6–20 мс** от `DoPreview()` до нарисованного документа (700×900) — против 0,6–1,4 с у PowerToys. Документ с формулой в первый раз в процессе стоит ≈40 мс: подгружается библиотека набора.
 - Только чтение и офлайн: картинки из сети не загружаются, настройки не пишутся, документ не меняется. Колесо и

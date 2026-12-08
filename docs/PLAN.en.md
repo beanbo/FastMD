@@ -277,7 +277,7 @@ table of contents, no settings, no background threads, no network. So the DLL is
 The separation is achieved (the engine lives in two different binaries and knows nothing about the window), and no extra library appeared.
 
 **5.2 Preview handler.** Done on 21.09.2026 (`app/preview/preview.cpp`).
-- An in-proc COM server (`IPreviewHandler`, `IInitializeWithStream`, `IInitializeWithFile`, `IObjectWithSite`, `IOleWindow`,
+- An in-proc COM server (`IPreviewHandler`, `IInitializeWithFile`, `IObjectWithSite`, `IOleWindow`,
   `IPreviewHandlerVisuals`); Explorer hosts it in `prevhost.exe`.
 - **Measured: 6–20 ms** from `DoPreview()` to a rendered document (700×900) — against 0.6–1.4 s for PowerToys. A document with a formula costs ≈40 ms the first time in the process: the typesetting library is loaded.
 - Read-only and offline: network images are not downloaded, settings are not written, the document is not changed. The wheel and

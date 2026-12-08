@@ -11,6 +11,7 @@ installed (preview_check.py is not: it registers the handler of the build under 
 Usage:
   python -X utf8 app/tests/preview_direct.py --baseline     # take the baseline (with the DLL of the earlier build)
   python -X utf8 app/tests/preview_direct.py                # compare the current build with it (exit 1 on a change)
+  python -X utf8 app/tests/preview_direct.py --streams      # also cover both kinds of IStream input
   python -X utf8 app/tests/preview_direct.py --dll <path>   # another fastmd-preview.dll"""
 import ctypes
 import ctypes.wintypes as wt
@@ -226,8 +227,14 @@ def main():
         else:
             print(f"[OK] {name}: the thumbnail equals the baseline ({img.size[0]}x{img.size[1]})")
         if check_streams:
-            same = pixels_equal(img, stream_thumbnail(dll, doc))
-            print(f"[{'OK' if same else 'FAIL'}] {name}: file stream matches the filename input")
+            # Windows file streams can expose just the basename. Compare the same content
+            # without local assets, retaining the original image fixture in the file-path regression above.
+            unbased = WORK / "stream-only"
+            unbased.mkdir(exist_ok=True)
+            path = unbased / doc.name
+            shutil.copyfile(doc, path)
+            same = pixels_equal(thumbnail(dll, path), stream_thumbnail(dll, path))
+            print(f"[{'OK' if same else 'FAIL'}] {name}: file stream matches the filename input without adjacent assets")
             ok &= same
     if check_streams:
         text = "# Markdown — 你好\n\n" + ("A paragraph after the heading.\n\n" * 2800)

@@ -78,29 +78,6 @@ HRESULT ReadMarkdownStream(IStream& stream, std::wstring& text, std::wstring& pa
     }
 }
 
-struct DocumentInput {
-    std::wstring file;
-    Microsoft::WRL::ComPtr<IStream> stream;
-
-    bool Ready() const { return stream || !file.empty(); }
-    HRESULT SetFile(LPCWSTR path) {
-        if (!path || !*path) return E_INVALIDARG;
-        if (stream) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
-        file = path;
-        return S_OK;
-    }
-    HRESULT SetStream(IStream* data) {
-        if (!data) return E_INVALIDARG;
-        if (Ready()) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
-        stream = data;
-        return S_OK;
-    }
-    void Clear() {
-        stream.Reset();
-        file.clear();
-    }
-};
-
 void Redraw() {
     if (!g_view || !g_view->hwnd) return;
     InvalidateRect(g_view->hwnd, nullptr, FALSE);
@@ -205,11 +182,11 @@ void LoadImagesSync(bool streamInput) {
     SafeRelease(wic);
 }
 
-HRESULT LoadDocument(const DocumentInput& input, int w, int h) {
-    std::wstring path = input.file, text;
+HRESULT LoadDocument(const std::wstring& file, IStream* stream, int w, int h) {
+    std::wstring path = file, text;
     g.fileTime = {};
-    if (input.stream) {
-        HRESULT hr = ReadMarkdownStream(*input.stream.Get(), text, path);
+    if (stream) {
+        HRESULT hr = ReadMarkdownStream(*stream, text, path);
         if (FAILED(hr)) return hr;
     } else {
         uint64_t ticks = 0;
@@ -227,7 +204,7 @@ HRESULT LoadDocument(const DocumentInput& input, int w, int h) {
         g.typo.Init(g.dwf);
     }
     g.scrollY = g.targetY = 0;
-    LoadImagesSync(input.stream != nullptr);  // lay out once, with the real image sizes
+    LoadImagesSync(stream != nullptr);  // lay out once, with the real image sizes
     LayoutForSize(w, h);
     InitialLayout();
     g.ready = true;
@@ -291,12 +268,12 @@ void RegisterViewClass() {
 }
 
 // ---------------------------------------------------------------------------------------- the handler object
-struct Handler final : IPreviewHandler, IInitializeWithFile, IInitializeWithStream, IObjectWithSite, IOleWindow, IPreviewHandlerVisuals {
+struct Handler final : IPreviewHandler, IInitializeWithFile, IObjectWithSite, IOleWindow, IPreviewHandlerVisuals {
     LONG ref = 1;
     HWND parent = nullptr;
     RECT rect{};
     IUnknown* site = nullptr;
-    DocumentInput input;
+    std::wstring file;
     View view;
 
     Handler() { InterlockedIncrement(&g_objects); }
@@ -311,7 +288,6 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IInitializeWithStre
         if (!ppv) return E_POINTER;
         if (riid == IID_IUnknown || riid == IID_IPreviewHandler) *ppv = static_cast<IPreviewHandler*>(this);
         else if (riid == IID_IInitializeWithFile) *ppv = static_cast<IInitializeWithFile*>(this);
-        else if (riid == __uuidof(IInitializeWithStream)) *ppv = static_cast<IInitializeWithStream*>(this);
         else if (riid == IID_IObjectWithSite) *ppv = static_cast<IObjectWithSite*>(this);
         else if (riid == IID_IOleWindow) *ppv = static_cast<IOleWindow*>(this);
         else if (riid == IID_IPreviewHandlerVisuals) *ppv = static_cast<IPreviewHandlerVisuals*>(this);
@@ -326,12 +302,11 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IInitializeWithStre
         return r;
     }
 
-    // Both initialization interfaces defer reading until DoPreview.
+    // Explorer hands us the path, and nothing is read until DoPreview.
     HRESULT STDMETHODCALLTYPE Initialize(LPCWSTR path, DWORD) override {
-        return input.SetFile(path);
-    }
-    HRESULT STDMETHODCALLTYPE Initialize(IStream* data, DWORD) override {
-        return input.SetStream(data);
+        if (!path) return E_INVALIDARG;
+        file = path;
+        return S_OK;
     }
 
     // ---- IPreviewHandler
@@ -352,7 +327,7 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IInitializeWithStre
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DoPreview() override {
-        if (!input.Ready() || !parent) return E_FAIL;
+        if (file.empty() || !parent) return E_FAIL;
         RegisterViewClass();
         int w = rect.right - rect.left, h = rect.bottom - rect.top;
         if (w <= 0 || h <= 0) { w = 600; h = 800; }
@@ -366,11 +341,7 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IInitializeWithStre
         g.dpi = (float)GetDpiForWindow(view.hwnd);
         if (g.dpi < 72.f) g.dpi = 96.f;
         SetDarkPalette(SystemPrefersDark());
-        HRESULT hr = LoadDocument(input, w, h);
-        if (FAILED(hr)) {
-            Unload();
-            return hr;
-        }
+        LoadDocument(file, nullptr, w, h);
         view.loaded = true;
         InvalidateRect(view.hwnd, nullptr, TRUE);
         UpdateWindow(view.hwnd);
@@ -386,7 +357,7 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IInitializeWithStre
         g.doc = Doc();
         g.src.clear();
         g.ready = false;
-        input.Clear();
+        file.clear();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetFocus() override {
@@ -441,7 +412,8 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IInitializeWithStre
 // keeps the proportions of a real page instead of shrinking a screenshot.
 struct Thumb final : IThumbnailProvider, IInitializeWithFile, IInitializeWithStream {
     LONG ref = 1;
-    DocumentInput input;
+    std::wstring file;
+    Microsoft::WRL::ComPtr<IStream> stream;
 
     Thumb() { InterlockedIncrement(&g_objects); }
     ~Thumb() { InterlockedDecrement(&g_objects); }
@@ -462,13 +434,19 @@ struct Thumb final : IThumbnailProvider, IInitializeWithFile, IInitializeWithStr
         return r;
     }
     HRESULT STDMETHODCALLTYPE Initialize(LPCWSTR path, DWORD) override {
-        return input.SetFile(path);
+        if (!path || !*path) return E_INVALIDARG;
+        if (stream) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
+        file = path;
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Initialize(IStream* data, DWORD) override {
-        return input.SetStream(data);
+        if (!data) return E_INVALIDARG;
+        if (stream || !file.empty()) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
+        stream = data;
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetThumbnail(UINT cx, HBITMAP* out, WTS_ALPHATYPE* alpha) override {
-        if (!out || !alpha || !input.Ready()) return E_INVALIDARG;
+        if (!out || !alpha || (!stream && file.empty())) return E_INVALIDARG;
         *out = nullptr;
         *alpha = WTSAT_RGB;
         int h = (int)std::clamp<UINT>(cx, 32, 1024), w = std::max(32, (int)std::lround(h / 1.414));
@@ -477,7 +455,7 @@ struct Thumb final : IThumbnailProvider, IInitializeWithFile, IInitializeWithStr
         g.dpi = 96.f * w / kPageDip;
         g.cfg.zoom = 1.f;
         SetDarkPalette(false);  // a thumbnail is a sheet of paper: light, whatever the theme is
-        HRESULT hr = LoadDocument(input, w, h);
+        HRESULT hr = LoadDocument(file, stream.Get(), w, h);
         if (FAILED(hr)) return hr;
         if (!g.canvas) return E_FAIL;
         Render();
