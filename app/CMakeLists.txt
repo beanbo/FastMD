@@ -29,6 +29,9 @@ else()
 endif()
 
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h @ONLY)
+# Keep the displayed, installer and updater versions in sync on incremental builds.
+set_source_files_properties(src/settings_ui.cpp src/update.cpp setup/setup.cpp PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/generated/version.h")
 
 add_executable(FastMD WIN32
     src/view.cpp src/window.cpp src/loader.cpp src/parse.cpp src/html.cpp
