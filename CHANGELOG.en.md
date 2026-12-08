@@ -4,6 +4,13 @@
 
 Format: [version] — date — what changed. Plans are in [docs/PLAN.md](docs/PLAN.en.md).
 
+## [1.4.2] — 08.12.2026
+
+- **Explorer thumbnails.** Windows can supply Markdown as a stream and cache the generated thumbnail.
+- **Setup and removal.** FastMD checks ownership of both Explorer handlers for each Markdown extension. Uninstall preserves other handlers and documents saved in the installation folder.
+
+[Downloads](https://github.com/beanbo/FastMD/releases/tag/v1.4.2) · [Release notes](docs/RELEASE-1.4.2.md#english)
+
 ## [1.4.1] — 08.12.2026
 
 - **New documents.** Ctrl+N opens a draft. Ctrl+S chooses its filename, and the welcome screen offers journaled drafts after an interruption. Switching from a draft to a file preserves normal autosave and navigation.

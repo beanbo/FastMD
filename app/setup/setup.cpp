@@ -32,6 +32,7 @@ const wchar_t* kHomepage = L"https://github.com/beanbo/FastMD";
 bool g_silent = false;
 bool g_noAssoc = false;
 bool g_moved = false;  // the uninstaller is the copy in %TEMP%, not the one inside the install folder
+DWORD g_installerParent = 0;
 
 std::wstring KnownDir(REFKNOWNFOLDERID id) {
     PWSTR p = nullptr;
@@ -135,14 +136,15 @@ uint64_t DirSizeKb(const std::wstring& dir) {
     return total / 1024;
 }
 
-void RunAndWait(const std::wstring& exe, const std::wstring& args, bool wait) {
+bool RunAndWait(const std::wstring& exe, const std::wstring& args, bool wait) {
     std::wstring cmd = L"\"" + exe + L"\" " + args;
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return;
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
     if (wait) WaitForSingleObject(pi.hProcess, 20000);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    return true;
 }
 
 int Install() {
@@ -185,10 +187,7 @@ int Install() {
         RegSetValueExW(k, L"EstimatedSize", 0, REG_DWORD, (const BYTE*)&size, sizeof(size));
         RegCloseKey(k);
     }
-    if (associate) {
-        RunAndWait(exe, L"--register-quiet", true);     // .md handler in HKCU, no dialog
-        RunAndWait(exe, L"--register-preview", true);   // and the preview pane in Explorer
-    }
+    if (associate) RunAndWait(exe, L"--register-quiet", true);  // includes the Explorer handlers
     if (!g_silent) {
         Say(L"FastMD", (L"FastMD " FASTMD_VERSION_WSTR L" установлен.\n\n" + dir +
                         L"\n\nЯрлык добавлен в меню «Пуск». Удалить можно в «Параметры → Приложения».")
@@ -198,36 +197,43 @@ int Install() {
     return 0;
 }
 
-void DeleteDirRecursive(const std::wstring& dir) {
-    WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            std::wstring name = fd.cFileName;
-            if (name == L"." || name == L"..") continue;
-            std::wstring full = dir + L"\\" + name;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) DeleteDirRecursive(full);
-            else DeleteFileW(full.c_str());
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
+void RemoveInstalledFiles(const std::wstring& dir) {
+    for (const auto& item : kPayload) {
+        const std::wstring path = dir + L"\\" + item.name;
+        DeleteFileW(path.c_str());
+        DeleteFileW((path + L".old").c_str());  // upgrades can rename a file that is still in use
     }
+    DeleteFileW((dir + L"\\FastMD-Setup.exe").c_str());
     RemoveDirectoryW(dir.c_str());
 }
 
 int Uninstall() {
     std::wstring dir = InstallDir();
+    if (dir.empty()) return 1;
     // The uninstaller cannot delete the folder it is running from, so it moves itself out first: a copy in %TEMP%
     // does the work and then asks Windows to remove that copy at the next boot.
     wchar_t self[MAX_PATH] = L"";
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    if (!g_moved && StrStrIW(self, dir.c_str()) == self) {
+    if (!g_moved && StrStrIW(self, dir.c_str()) == self && self[dir.size()] == L'\\') {
         wchar_t tmp[MAX_PATH];
-        if (GetTempPathW(MAX_PATH, tmp)) {
+        DWORD length = GetTempPathW(MAX_PATH, tmp);
+        if (length && length < MAX_PATH) {
             std::wstring copy = std::wstring(tmp) + L"FastMD-Uninstall.exe";
             if (CopyFileW(self, copy.c_str(), FALSE)) {
-                RunAndWait(copy, g_silent ? L"/uninstall /S /moved" : L"/uninstall /moved", false);
-                return 0;
+                std::wstring args = g_silent ? L"/uninstall /S /moved" : L"/uninstall /moved";
+                args += L" /wait-pid=" + std::to_wstring(GetCurrentProcessId());
+                if (RunAndWait(copy, args, false)) return 0;
             }
+        }
+        Say(L"FastMD", L"Не удалось запустить временную копию деинсталлятора.", true);
+        return 1;
+    }
+    if (g_moved && g_installerParent) {
+        // The original setup image can still be mapped when the temporary copy starts.
+        if (HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, g_installerParent)) {
+            DWORD result = WaitForSingleObject(parent, 20000);
+            CloseHandle(parent);
+            if (result != WAIT_OBJECT_0) return 1;
         }
     }
     if (!g_silent && MessageBoxW(nullptr, L"Удалить FastMD?\n\nНастройки и позиции чтения останутся в профиле.",
@@ -240,11 +246,13 @@ int Uninstall() {
     bool ours = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\FastMD.Markdown\\shell\\open\\command", nullptr,
                              RRF_RT_REG_SZ, nullptr, cmd, &n) == ERROR_SUCCESS &&
                 StrStrIW(cmd, dir.c_str()) != nullptr;
-    if (ours && GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) RunAndWait(exe, L"--unregister", true);
-    if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) RunAndWait(exe, L"--unregister-preview", true);
+    // --unregister also removes our Explorer handlers. The DLL checks its registered path even for a preview-only
+    // installation, and leaves each extension slot alone if another handler owns it now.
+    if (GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES)
+        RunAndWait(exe, ours ? L"--unregister" : L"--unregister-preview", true);
     DeleteFileW(ShortcutPath().c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, kUninstallKey);
-    DeleteDirRecursive(dir);                                   // the whole install folder, setup exe included
+    RemoveInstalledFiles(dir);
     MoveFileExW(self, nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);   // and this copy in %TEMP% at the next boot
     Say(L"FastMD", L"FastMD удалён.");
     return 0;
@@ -261,6 +269,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             else if (_wcsicmp(a.c_str(), L"/uninstall") == 0 || _wcsicmp(a.c_str(), L"/u") == 0) uninstall = true;
             else if (_wcsicmp(a.c_str(), L"/noassoc") == 0) g_noAssoc = true;
             else if (_wcsicmp(a.c_str(), L"/moved") == 0) g_moved = true;  // already running from %TEMP%
+            else if (a.starts_with(L"/wait-pid=")) g_installerParent = wcstoul(a.c_str() + 10, nullptr, 10);
         }
         LocalFree(argv);
     }

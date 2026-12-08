@@ -15,6 +15,7 @@
 #include <wincodec.h>
 #include <thumbcache.h>
 #include <shlwapi.h>
+#include <wrl/client.h>
 
 #include <new>
 
@@ -30,11 +31,6 @@ namespace {
 HMODULE g_module = nullptr;
 LONG g_objects = 0, g_locks = 0;
 const wchar_t* kWndClass = L"FastMDPreviewView";
-const wchar_t* kClsidText = L"{6F1A2C34-9B84-4B0E-9F6D-1C2E0A7B5D41}";
-const wchar_t* kThumbClsidText = L"{6F1A2C35-9B84-4B0E-9F6D-1C2E0A7B5D41}";
-
-std::wstring GuidText() { return kClsidText; }
-std::wstring ThumbGuidText() { return kThumbClsidText; }
 
 // ---------------------------------------------------------------------------------------- the drawing window
 // The engine keeps one document in the global App state, which is exactly what a preview needs: one file at a time.
@@ -45,6 +41,42 @@ struct View {
     bool loaded = false;
 };
 View* g_view = nullptr;
+
+bool LocalAbsolutePath(const std::wstring& path) {
+    const size_t drive = path.starts_with(L"\\\\?\\") ? 4 : 0;
+    return path.size() > drive + 2 && path[drive + 1] == L':' &&
+           (path[drive + 2] == L'\\' || path[drive + 2] == L'/') && !IsNetworkPath(path);
+}
+
+HRESULT ReadMarkdownStream(IStream& stream, std::wstring& text, std::wstring& path) {
+    constexpr size_t limit = 1u << 30;  // the file reader accepts the same size
+    LARGE_INTEGER start{};
+    HRESULT hr = stream.Seek(start, STREAM_SEEK_SET, nullptr);
+    if (FAILED(hr)) return hr;
+    try {
+        std::vector<char> bytes;
+        STATSTG stat{};
+        if (SUCCEEDED(stream.Stat(&stat, STATFLAG_DEFAULT))) {
+            std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> name(stat.pwcsName, CoTaskMemFree);
+            if (stat.cbSize.QuadPart > limit) return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+            if (name && LocalAbsolutePath(name.get())) path = name.get();
+        }
+        char chunk[64 * 1024];
+        do {
+            ULONG got = 0;
+            hr = stream.Read(chunk, sizeof(chunk), &got);
+            if (FAILED(hr)) return hr;
+            if (got > sizeof(chunk)) return STG_E_READFAULT;
+            if (got > limit - bytes.size()) return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+            bytes.insert(bytes.end(), chunk, chunk + got);
+            if (!got) break;
+        } while (hr == S_OK);
+        DecodeText(bytes.data(), (int)bytes.size(), text, nullptr);
+        return S_OK;
+    } catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
 
 void Redraw() {
     if (!g_view || !g_view->hwnd) return;
@@ -69,7 +101,7 @@ void LayoutForSize(int w, int h) {
 // Pictures, formulas and diagrams, right here on the calling thread. The window does this on worker threads after
 // its first frame; a preview pane has no threads of its own and no frame to protect, so it simply does the work
 // before laying the document out - and stays offline: nothing is fetched from the network.
-void LoadImagesSync() {
+void LoadImagesSync(bool streamInput) {
     auto& imgs = g.doc.images;
     if (imgs.empty()) return;
     const float fontPx = (float)g.cfg.fontSize;
@@ -93,6 +125,7 @@ void LoadImagesSync() {
             continue;
         }
         if (!im.mathKind && im.path.empty()) continue;  // from the network: the pane does not go there
+        if (!im.mathKind && streamInput && !LocalAbsolutePath(im.path)) continue;
         auto pix = std::make_shared<Pixels>();
         std::vector<uint8_t> svg;
         float mw = 0, mh = 0, asc = 0;
@@ -149,14 +182,21 @@ void LoadImagesSync() {
     SafeRelease(wic);
 }
 
-void LoadDocument(const std::wstring& path, int w, int h) {
+HRESULT LoadDocument(const std::wstring& file, IStream* stream, int w, int h) {
+    std::wstring path = file, text;
+    g.fileTime = {};
+    if (stream) {
+        HRESULT hr = ReadMarkdownStream(*stream, text, path);
+        if (FAILED(hr)) return hr;
+    } else {
+        uint64_t ticks = 0;
+        if (!ReadFileUtf16(path.c_str(), text, &ticks, &g.fileTime)) text.clear();
+    }
     g.fitWide = true;  // the pane has no scrolling of its own: a wide diagram shrinks to the pane instead
-    g.path = path;
+    g.path = path.empty() ? L"Preview.md" : path;
     g.doc = Doc();
     g.doc.baseDir = DirOf(path);
-    g.src.clear();
-    uint64_t t = 0;
-    if (!ReadFileUtf16(path.c_str(), g.src, &t, &g.fileTime)) g.src = L"";
+    g.src = std::move(text);
     ParseMarkdown(g.doc, g.src.data(), g.src.size());
     g.docSerial++;
     if (!g.dwf) {
@@ -164,11 +204,12 @@ void LoadDocument(const std::wstring& path, int w, int h) {
         g.typo.Init(g.dwf);
     }
     g.scrollY = g.targetY = 0;
-    LoadImagesSync();  // before the layout: with the real sizes known, nothing has to be laid out twice
+    LoadImagesSync(stream != nullptr);  // lay out once, with the real image sizes
     LayoutForSize(w, h);
     InitialLayout();
     g.ready = true;
     g.firstFrame = false;
+    return S_OK;
 }
 
 LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -261,7 +302,7 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IObjectWithSite, IO
         return r;
     }
 
-    // ---- IInitializeWithFile: Explorer hands us the path, and nothing is read until DoPreview
+    // Explorer hands us the path, and nothing is read until DoPreview.
     HRESULT STDMETHODCALLTYPE Initialize(LPCWSTR path, DWORD) override {
         if (!path) return E_INVALIDARG;
         file = path;
@@ -300,7 +341,7 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IObjectWithSite, IO
         g.dpi = (float)GetDpiForWindow(view.hwnd);
         if (g.dpi < 72.f) g.dpi = 96.f;
         SetDarkPalette(SystemPrefersDark());
-        LoadDocument(file, w, h);
+        LoadDocument(file, nullptr, w, h);
         view.loaded = true;
         InvalidateRect(view.hwnd, nullptr, TRUE);
         UpdateWindow(view.hwnd);
@@ -369,9 +410,10 @@ struct Handler final : IPreviewHandler, IInitializeWithFile, IObjectWithSite, IO
 // The shell asks for a picture whose larger side is cx; a page is portrait, so it comes back cx tall and narrower
 // than that. The document is laid out at the width the reader uses and drawn at the scale that makes it fit, which
 // keeps the proportions of a real page instead of shrinking a screenshot.
-struct Thumb final : IThumbnailProvider, IInitializeWithFile {
+struct Thumb final : IThumbnailProvider, IInitializeWithFile, IInitializeWithStream {
     LONG ref = 1;
     std::wstring file;
+    Microsoft::WRL::ComPtr<IStream> stream;
 
     Thumb() { InterlockedIncrement(&g_objects); }
     ~Thumb() { InterlockedDecrement(&g_objects); }
@@ -380,6 +422,7 @@ struct Thumb final : IThumbnailProvider, IInitializeWithFile {
         if (!ppv) return E_POINTER;
         if (riid == IID_IUnknown || riid == IID_IThumbnailProvider) *ppv = static_cast<IThumbnailProvider*>(this);
         else if (riid == IID_IInitializeWithFile) *ppv = static_cast<IInitializeWithFile*>(this);
+        else if (riid == __uuidof(IInitializeWithStream)) *ppv = static_cast<IInitializeWithStream*>(this);
         else { *ppv = nullptr; return E_NOINTERFACE; }
         AddRef();
         return S_OK;
@@ -391,12 +434,19 @@ struct Thumb final : IThumbnailProvider, IInitializeWithFile {
         return r;
     }
     HRESULT STDMETHODCALLTYPE Initialize(LPCWSTR path, DWORD) override {
-        if (!path) return E_INVALIDARG;
+        if (!path || !*path) return E_INVALIDARG;
+        if (stream) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
         file = path;
         return S_OK;
     }
+    HRESULT STDMETHODCALLTYPE Initialize(IStream* data, DWORD) override {
+        if (!data) return E_INVALIDARG;
+        if (stream || !file.empty()) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
+        stream = data;
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetThumbnail(UINT cx, HBITMAP* out, WTS_ALPHATYPE* alpha) override {
-        if (!out || !alpha || file.empty()) return E_INVALIDARG;
+        if (!out || !alpha || (!stream && file.empty())) return E_INVALIDARG;
         *out = nullptr;
         *alpha = WTSAT_RGB;
         int h = (int)std::clamp<UINT>(cx, 32, 1024), w = std::max(32, (int)std::lround(h / 1.414));
@@ -405,7 +455,8 @@ struct Thumb final : IThumbnailProvider, IInitializeWithFile {
         g.dpi = 96.f * w / kPageDip;
         g.cfg.zoom = 1.f;
         SetDarkPalette(false);  // a thumbnail is a sheet of paper: light, whatever the theme is
-        LoadDocument(file, w, h);
+        HRESULT hr = LoadDocument(file, stream.Get(), w, h);
+        if (FAILED(hr)) return hr;
         if (!g.canvas) return E_FAIL;
         Render();
         BITMAPINFO bi{};
@@ -466,14 +517,149 @@ struct Factory final : IClassFactory {
 Factory g_factory;
 Factory g_thumbFactory;
 
-bool SetKey(const wchar_t* path, const wchar_t* name, const std::wstring& value) {
-    HKEY k = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, path, 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS)
+struct HandlerRegistration {
+    const wchar_t* iid;
+    const wchar_t* clsid;
+    const wchar_t* name;
+    bool preview;
+};
+
+constexpr HandlerRegistration kHandlers[] = {
+    {L"{8895b1c6-b41f-4c1c-a562-0d564250836f}", L"{6F1A2C34-9B84-4B0E-9F6D-1C2E0A7B5D41}",
+     L"FastMD Preview Handler", true},
+    {L"{e357fccd-a995-4576-b01f-234630154e96}", L"{6F1A2C35-9B84-4B0E-9F6D-1C2E0A7B5D41}",
+     L"FastMD Thumbnail Provider", false},
+};
+constexpr const wchar_t* kExtensions[] = {L".md", L".markdown", L".mdown", L".mkd", L".mdx"};
+constexpr const wchar_t* kClasses = L"Software\\Classes\\";
+constexpr const wchar_t* kPreviewHandlers = L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers";
+constexpr DWORD kUnexpandedString = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+
+bool Missing(LSTATUS status) {
+    return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
+}
+
+bool SameText(const wchar_t* a, const wchar_t* b) {
+    return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
+}
+
+bool SetKey(const wchar_t* path, const wchar_t* name, const wchar_t* value) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER, path, name, REG_SZ, value,
+                          (DWORD)((wcslen(value) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+
+enum class Slot { Vacant, FastMD, Occupied, Unreadable };
+
+Slot ReadSlot(HKEY root, const wchar_t* path, const wchar_t* clsid) {
+    wchar_t current[39]{};
+    DWORD size = sizeof(current);
+    LSTATUS status = RegGetValueW(root, path, nullptr, kUnexpandedString, nullptr, current, &size);
+    if (Missing(status) || (status == ERROR_SUCCESS && size <= sizeof(wchar_t) && !current[0]))
+        return Slot::Vacant;
+    if (status == ERROR_SUCCESS && SameText(current, clsid)) return Slot::FastMD;
+    if (status == ERROR_SUCCESS || status == ERROR_MORE_DATA || status == ERROR_UNSUPPORTED_TYPE)
+        return Slot::Occupied;
+    return Slot::Unreadable;
+}
+
+std::wstring SlotPath(const wchar_t* ext, const HandlerRegistration& handler) {
+    return std::wstring(kClasses) + ext + L"\\shellex\\" + handler.iid;
+}
+
+bool OtherShellHandler(const wchar_t* ext, const HandlerRegistration& handler) {
+    // Ask the shell about the effective association, including the user's choice of editor.
+    wchar_t current[39]{};
+    DWORD size = (DWORD)std::size(current);
+    HRESULT hr = AssocQueryStringW(ASSOCF_NOTRUNCATE, ASSOCSTR_SHELLEXTENSION, ext, handler.iid, current, &size);
+    if (hr == E_POINTER || (hr == S_OK && current[0] && !SameText(current, handler.clsid))) return true;
+
+    // A configured handler can be present without a usable COM server. Preserve the underlying entries as well.
+    const std::wstring suffix = std::wstring(L"\\shellex\\") + handler.iid;
+    auto other = [&](const std::wstring& key) {
+        Slot owner = ReadSlot(HKEY_CLASSES_ROOT, (key + suffix).c_str(), handler.clsid);
+        return owner == Slot::Occupied || owner == Slot::Unreadable;
+    };
+    if (other(std::wstring(L"SystemFileAssociations\\") + ext)) return true;
+    wchar_t progid[256]{};
+    size = sizeof(progid);
+    LSTATUS status = RegGetValueW(HKEY_CLASSES_ROOT, ext, nullptr, kUnexpandedString, nullptr, progid, &size);
+    return status == ERROR_SUCCESS && progid[0] && other(progid);
+}
+
+bool RegisterSlot(const wchar_t* ext, const HandlerRegistration& handler) {
+    const std::wstring path = SlotPath(ext, handler);
+    Slot user = ReadSlot(HKEY_CURRENT_USER, path.c_str(), handler.clsid);
+    if (user != Slot::Vacant) return user != Slot::Unreadable;
+    Slot machine = ReadSlot(HKEY_LOCAL_MACHINE, path.c_str(), handler.clsid);
+    if (machine == Slot::Unreadable) return false;
+    if (machine == Slot::Occupied || OtherShellHandler(ext, handler)) return true;
+
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                        nullptr, &key, nullptr) != ERROR_SUCCESS)
         return false;
-    LONG r = RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)value.c_str(),
-                            (DWORD)((value.size() + 1) * sizeof(wchar_t)));
-    RegCloseKey(k);
-    return r == ERROR_SUCCESS;
+    user = ReadSlot(key, nullptr, handler.clsid);
+    bool ok = user != Slot::Unreadable;
+    if (user == Slot::Vacant)
+        ok = RegSetValueExW(key, nullptr, 0, REG_SZ, (const BYTE*)handler.clsid,
+                            (DWORD)((wcslen(handler.clsid) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    RegCloseKey(key);
+    return ok;
+}
+
+bool UnregisterSlot(const wchar_t* ext, const HandlerRegistration& handler) {
+    const std::wstring path = SlotPath(ext, handler);
+    Slot user = ReadSlot(HKEY_CURRENT_USER, path.c_str(), handler.clsid);
+    if (user != Slot::FastMD) return user != Slot::Unreadable;
+
+    HKEY key = nullptr;
+    LSTATUS status = RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
+    if (status != ERROR_SUCCESS) return Missing(status);
+    // Delete just our default value. Other values and children can belong to another application.
+    user = ReadSlot(key, nullptr, handler.clsid);
+    if (user == Slot::FastMD) status = RegDeleteValueW(key, nullptr);
+    RegCloseKey(key);
+    return user != Slot::Unreadable && (status == ERROR_SUCCESS || Missing(status));
+}
+
+std::wstring ClassPath(const HandlerRegistration& handler) {
+    return std::wstring(kClasses) + L"CLSID\\" + handler.clsid;
+}
+
+bool RegisterHandler(const HandlerRegistration& handler, const wchar_t* dll) {
+    const std::wstring clsid = ClassPath(handler), server = clsid + L"\\InprocServer32";
+    bool ok = SetKey(clsid.c_str(), nullptr, handler.name);
+    ok &= SetKey(server.c_str(), nullptr, dll);
+    ok &= SetKey(server.c_str(), L"ThreadingModel", L"Apartment");
+    if (handler.preview) {
+        ok &= SetKey(clsid.c_str(), L"AppID", L"{534A1E02-D58F-44f0-B58B-36CBED287C7C}");
+        ok &= SetKey(kPreviewHandlers, handler.clsid, handler.name);
+    }
+    if (!ok) return false;
+    for (const wchar_t* ext : kExtensions) ok &= RegisterSlot(ext, handler);
+    return ok;
+}
+
+bool UnregisterHandler(const HandlerRegistration& handler, const wchar_t* dll) {
+    const std::wstring clsid = ClassPath(handler), server = clsid + L"\\InprocServer32";
+    wchar_t registered[MAX_PATH]{};
+    DWORD size = sizeof(registered);
+    LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, server.c_str(), nullptr, kUnexpandedString, nullptr,
+                                  registered, &size);
+    // A /noassoc install may coexist with a registered portable copy. Its DLL owns that registration.
+    if (Missing(status) || status == ERROR_MORE_DATA || status == ERROR_UNSUPPORTED_TYPE) return true;
+    if (status != ERROR_SUCCESS) return false;
+    if (!SameText(registered, dll)) return true;
+
+    bool ok = true;
+    for (const wchar_t* ext : kExtensions) ok &= UnregisterSlot(ext, handler);
+    if (!ok) return false;
+    if (handler.preview) {
+        status = RegDeleteKeyValueW(HKEY_CURRENT_USER, kPreviewHandlers, handler.clsid);
+        if (status != ERROR_SUCCESS && !Missing(status)) return false;
+    }
+    status = RegDeleteTreeW(HKEY_CURRENT_USER, clsid.c_str());
+    return status == ERROR_SUCCESS || Missing(status);
 }
 }  // namespace
 
@@ -499,49 +685,20 @@ extern "C" HRESULT __stdcall DllCanUnloadNow() {
     return (g_objects == 0 && g_locks == 0) ? S_OK : S_FALSE;
 }
 
-// Per-user registration: the CLSID, the .md association's preview handler, and the list Windows shows in its own
-// settings. FastMD.exe --register-preview calls this; nothing here needs administrator rights.
 extern "C" HRESULT __stdcall DllRegisterServer() {
     wchar_t dll[MAX_PATH];
-    if (!GetModuleFileNameW(g_module, dll, MAX_PATH)) return E_FAIL;
-    std::wstring clsid = L"Software\\Classes\\CLSID\\" + GuidText();
-    bool ok = SetKey(clsid.c_str(), nullptr, L"FastMD Preview Handler");
-    ok &= SetKey((clsid + L"\\InprocServer32").c_str(), nullptr, dll);
-    ok &= SetKey((clsid + L"\\InprocServer32").c_str(), L"ThreadingModel", L"Apartment");
-    ok &= SetKey(clsid.c_str(), L"AppID", L"{534A1E02-D58F-44f0-B58B-36CBED287C7C}");  // prevhost, as Windows wants
-    for (const wchar_t* ext : {L".md", L".markdown", L".mdown", L".mkd", L".mdx"}) {
-        std::wstring key = std::wstring(L"Software\\Classes\\") + ext + L"\\shellex\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-        ok &= SetKey(key.c_str(), nullptr, GuidText());
-    }
-    ok &= SetKey(L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers", GuidText().c_str(),
-                 L"FastMD Preview Handler");
-    // thumbnails (plan 5.3): a class of its own, with no AppID - the shell hosts it where it sees fit
-    std::wstring thumb = L"Software\\Classes\\CLSID\\" + ThumbGuidText();
-    ok &= SetKey(thumb.c_str(), nullptr, L"FastMD Thumbnail Provider");
-    ok &= SetKey((thumb + L"\\InprocServer32").c_str(), nullptr, dll);
-    ok &= SetKey((thumb + L"\\InprocServer32").c_str(), L"ThreadingModel", L"Apartment");
-    for (const wchar_t* ext : {L".md", L".markdown", L".mdown", L".mkd", L".mdx"}) {
-        std::wstring key = std::wstring(L"Software\\Classes\\") + ext +
-                           L"\\shellex\\{e357fccd-a995-4576-b01f-234630154e96}";
-        ok &= SetKey(key.c_str(), nullptr, ThumbGuidText());
-    }
+    DWORD length = GetModuleFileNameW(g_module, dll, MAX_PATH);
+    if (!length || length >= MAX_PATH) return E_FAIL;
+    bool ok = true;
+    for (const auto& handler : kHandlers) ok &= RegisterHandler(handler, dll);
     return ok ? S_OK : E_FAIL;
 }
 
 extern "C" HRESULT __stdcall DllUnregisterServer() {
-    std::wstring clsid = L"Software\\Classes\\CLSID\\" + GuidText();
-    RegDeleteTreeW(HKEY_CURRENT_USER, clsid.c_str());
-    for (const wchar_t* ext : {L".md", L".markdown", L".mdown", L".mkd", L".mdx"}) {
-        std::wstring key = std::wstring(L"Software\\Classes\\") + ext + L"\\shellex\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-        RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
-    }
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers",
-                       GuidText().c_str());
-    RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\Classes\\CLSID\\" + ThumbGuidText()).c_str());
-    for (const wchar_t* ext : {L".md", L".markdown", L".mdown", L".mkd", L".mdx"}) {
-        std::wstring key = std::wstring(L"Software\\Classes\\") + ext +
-                           L"\\shellex\\{e357fccd-a995-4576-b01f-234630154e96}";
-        RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
-    }
-    return S_OK;
+    wchar_t dll[MAX_PATH];
+    DWORD length = GetModuleFileNameW(g_module, dll, MAX_PATH);
+    if (!length || length >= MAX_PATH) return E_FAIL;
+    bool ok = true;
+    for (const auto& handler : kHandlers) ok &= UnregisterHandler(handler, dll);
+    return ok ? S_OK : E_FAIL;
 }
