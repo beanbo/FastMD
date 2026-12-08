@@ -237,9 +237,13 @@ def test_installer(build, previous_setup):
 
     def uninstall():
         run(target / SETUP, "/uninstall", "/S")
-        check(wait_until(lambda: not (target / "FastMD.exe").exists() and not (target / SETUP).exists()
-                         and not shortcut.exists() and value(UNINSTALL, "DisplayVersion") is None),
-              "the installed uninstaller removed the FastMD payload and its shortcut")
+        removed = wait_until(lambda: not (target / "FastMD.exe").exists() and not (target / SETUP).exists()
+                             and not shortcut.exists() and value(UNINSTALL, "DisplayVersion") is None)
+        if not removed:
+            files = sorted(p.name for p in target.iterdir()) if target.is_dir() else []
+            print(f"Uninstall state: files={files}, shortcut={shortcut.exists()}, "
+                  f"DisplayVersion={value(UNINSTALL, 'DisplayVersion')}", flush=True)
+        check(removed, "the installed uninstaller removed the FastMD payload and its shortcut")
 
     initial = slots()
     run(build_setup, "/S", "/noassoc")

@@ -32,6 +32,7 @@ const wchar_t* kHomepage = L"https://github.com/beanbo/FastMD";
 bool g_silent = false;
 bool g_noAssoc = false;
 bool g_moved = false;  // the uninstaller is the copy in %TEMP%, not the one inside the install folder
+DWORD g_installerParent = 0;
 
 std::wstring KnownDir(REFKNOWNFOLDERID id) {
     PWSTR p = nullptr;
@@ -135,14 +136,15 @@ uint64_t DirSizeKb(const std::wstring& dir) {
     return total / 1024;
 }
 
-void RunAndWait(const std::wstring& exe, const std::wstring& args, bool wait) {
+bool RunAndWait(const std::wstring& exe, const std::wstring& args, bool wait) {
     std::wstring cmd = L"\"" + exe + L"\" " + args;
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return;
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
     if (wait) WaitForSingleObject(pi.hProcess, 20000);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    return true;
 }
 
 int Install() {
@@ -212,14 +214,26 @@ int Uninstall() {
     // does the work and then asks Windows to remove that copy at the next boot.
     wchar_t self[MAX_PATH] = L"";
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    if (!g_moved && StrStrIW(self, dir.c_str()) == self) {
+    if (!g_moved && StrStrIW(self, dir.c_str()) == self && self[dir.size()] == L'\\') {
         wchar_t tmp[MAX_PATH];
-        if (GetTempPathW(MAX_PATH, tmp)) {
+        DWORD length = GetTempPathW(MAX_PATH, tmp);
+        if (length && length < MAX_PATH) {
             std::wstring copy = std::wstring(tmp) + L"FastMD-Uninstall.exe";
             if (CopyFileW(self, copy.c_str(), FALSE)) {
-                RunAndWait(copy, g_silent ? L"/uninstall /S /moved" : L"/uninstall /moved", false);
-                return 0;
+                std::wstring args = g_silent ? L"/uninstall /S /moved" : L"/uninstall /moved";
+                args += L" /wait-pid=" + std::to_wstring(GetCurrentProcessId());
+                if (RunAndWait(copy, args, false)) return 0;
             }
+        }
+        Say(L"FastMD", L"Не удалось запустить временную копию деинсталлятора.", true);
+        return 1;
+    }
+    if (g_moved && g_installerParent) {
+        // The original setup image can still be mapped when the temporary copy starts.
+        if (HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, g_installerParent)) {
+            DWORD result = WaitForSingleObject(parent, 20000);
+            CloseHandle(parent);
+            if (result != WAIT_OBJECT_0) return 1;
         }
     }
     if (!g_silent && MessageBoxW(nullptr, L"Удалить FastMD?\n\nНастройки и позиции чтения останутся в профиле.",
@@ -255,6 +269,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             else if (_wcsicmp(a.c_str(), L"/uninstall") == 0 || _wcsicmp(a.c_str(), L"/u") == 0) uninstall = true;
             else if (_wcsicmp(a.c_str(), L"/noassoc") == 0) g_noAssoc = true;
             else if (_wcsicmp(a.c_str(), L"/moved") == 0) g_moved = true;  // already running from %TEMP%
+            else if (a.starts_with(L"/wait-pid=")) g_installerParent = wcstoul(a.c_str() + 10, nullptr, 10);
         }
         LocalFree(argv);
     }
