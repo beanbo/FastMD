@@ -32,6 +32,7 @@ CLSID_THUMB = "{6F1A2C35-9B84-4B0E-9F6D-1C2E0A7B5D41}"
 IID_ICLASSFACTORY = "{00000001-0000-0000-C000-000000000046}"
 IID_ITHUMBNAILPROVIDER = "{E357FCCD-A995-4576-B01F-234630154E96}"
 IID_IINITIALIZEWITHFILE = "{B7D14566-0509-4CCE-A71F-0A554233BD9B}"
+IID_IINITIALIZEWITHSTREAM = "{B824B49D-22AC-4161-AC8A-9916E8FA3F7F}"
 
 # the same documents the UI tests use: features.md covers most of the engine, math.md the formulas and a diagram
 MATH_DOC = r"""# Формулы
@@ -93,9 +94,15 @@ gdi.GetDIBits.argtypes = [wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, ctypes.c_void_p,
 gdi.DeleteObject.argtypes = [wt.HGDIOBJ]
 gdi.DeleteDC.argtypes = [wt.HDC]
 ole = ctypes.WinDLL("ole32")
+shell = ctypes.WinDLL("shlwapi")
+shell.SHCreateStreamOnFileEx.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, wt.BOOL, ctypes.c_void_p,
+                                         ctypes.POINTER(ctypes.c_void_p)]
+shell.SHCreateStreamOnFileEx.restype = ctypes.c_long
+shell.SHCreateMemStream.argtypes = [ctypes.c_void_p, wt.UINT]
+shell.SHCreateMemStream.restype = ctypes.c_void_p
 
 
-def thumbnail(dll, path):
+def thumbnail(dll, path, stream=None):
     """one GetThumbnail(SIZE) through the DLL's own class factory, as a PIL image"""
     factory = ctypes.c_void_p()
     hr = dll.DllGetClassObject(ctypes.byref(guid(CLSID_THUMB)), ctypes.byref(guid(IID_ICLASSFACTORY)),
@@ -109,12 +116,15 @@ def thumbnail(dll, path):
                    None, ctypes.byref(guid(IID_ITHUMBNAILPROVIDER)), ctypes.byref(provider))
         if hr != 0:
             raise RuntimeError(f"CreateInstance: 0x{hr & 0xFFFFFFFF:08x}")
+        iid = IID_IINITIALIZEWITHSTREAM if stream else IID_IINITIALIZEWITHFILE
         hr = vcall(provider, 0, ctypes.c_long, [ctypes.c_void_p, ctypes.c_void_p],
-                   ctypes.byref(guid(IID_IINITIALIZEWITHFILE)), ctypes.byref(init))
+                   ctypes.byref(guid(iid)), ctypes.byref(init))
         if hr != 0:
-            raise RuntimeError(f"QueryInterface(IInitializeWithFile): 0x{hr & 0xFFFFFFFF:08x}")
-        # IInitializeWithFile::Initialize(path, STGM_READ) is slot 3
-        hr = vcall(init, 3, ctypes.c_long, [ctypes.c_wchar_p, wt.DWORD], str(path), 0)
+            raise RuntimeError(f"QueryInterface({iid}): 0x{hr & 0xFFFFFFFF:08x}")
+        if stream:
+            hr = vcall(init, 3, ctypes.c_long, [ctypes.c_void_p, wt.DWORD], stream, 0)
+        else:
+            hr = vcall(init, 3, ctypes.c_long, [wt.LPCWSTR, wt.DWORD], str(path), 0)
         if hr != 0:
             raise RuntimeError(f"Initialize: 0x{hr & 0xFFFFFFFF:08x}")
         bmp, alpha = wt.HBITMAP(), ctypes.c_int()
@@ -141,6 +151,28 @@ def thumbnail(dll, path):
     return Image.frombuffer("RGB", (w, h), buf, "raw", "BGRX", 0, 1).copy()
 
 
+def stream_thumbnail(dll, path, data=None):
+    if data is None:
+        stream = ctypes.c_void_p()
+        hr = shell.SHCreateStreamOnFileEx(str(path), 0x40, 0, False, None, ctypes.byref(stream))
+        if hr != 0:
+            raise RuntimeError(f"SHCreateStreamOnFileEx: 0x{hr & 0xFFFFFFFF:08x}")
+        handle = stream.value
+    else:
+        buffer = ctypes.create_string_buffer(data)
+        handle = shell.SHCreateMemStream(buffer, len(data))
+        if not handle:
+            raise RuntimeError("SHCreateMemStream failed")
+    try:
+        return thumbnail(dll, path, stream=handle)
+    finally:
+        release(handle)
+
+
+def pixels_equal(a, b):
+    return a.size == b.size and ImageChops.difference(a, b).getbbox() is None
+
+
 def documents():
     """the inputs, copied next to each other so relative pictures resolve the same way every time"""
     WORK.mkdir(parents=True, exist_ok=True)
@@ -158,6 +190,7 @@ def documents():
 def main():
     args = sys.argv[1:]
     make_baseline = "--baseline" in args
+    check_streams = "--streams" in args and not make_baseline
     dll_path = HERE.parent / "build" / "Release" / "fastmd-preview.dll"
     if "--dll" in args:
         dll_path = pathlib.Path(args[args.index("--dll") + 1])
@@ -184,7 +217,7 @@ def main():
             ok = False
             continue
         ref = Image.open(ref_path).convert("RGB")
-        same = ref.size == img.size and ImageChops.difference(ref, img).getbbox() is None
+        same = pixels_equal(ref, img)
         if not same:
             img.save(WORK / f"{name}-now.png")
             box = ImageChops.difference(ref, img).getbbox() if ref.size == img.size else "size"
@@ -192,6 +225,19 @@ def main():
             ok = False
         else:
             print(f"[OK] {name}: the thumbnail equals the baseline ({img.size[0]}x{img.size[1]})")
+        if check_streams:
+            same = pixels_equal(img, stream_thumbnail(dll, doc))
+            print(f"[{'OK' if same else 'FAIL'}] {name}: file stream matches the filename input")
+            ok &= same
+    if check_streams:
+        text = "# Markdown — 你好\n\n" + ("A paragraph after the heading.\n\n" * 2800)
+        for encoding in ("utf-8-sig", "utf-16"):
+            path = WORK / f"stream-{encoding}.md"
+            data = text.encode(encoding)
+            path.write_bytes(data)
+            same = pixels_equal(thumbnail(dll, path), stream_thumbnail(dll, path, data))
+            print(f"[{'OK' if same else 'FAIL'}] {encoding}: unnamed stream larger than one read matches the file")
+            ok &= same
     if make_baseline:
         return 0
     print("RESULT", "PASS" if ok else "FAIL")
