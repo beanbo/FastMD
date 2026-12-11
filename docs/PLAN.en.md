@@ -13,7 +13,7 @@
 1. **Speed is the main goal.** A feature must not slow down start-up. The only things allowed on the critical path of the first frame are reading the file, parsing, laying out the first screen and drawing on the CPU.
    - Everything new starts after the first frame, in the background or on a user action.
    - Forbidden on the critical path: a GPU device, COM/WinRT, the network, WebView2, image decoding and loading "heavy" DLLs.
-   - The first-frame budget in one interleaved `bench.py` run is `t_content(FastMD) − t_content(baseline-win32)` ≤ 0 ms on medium and ≤ +15 ms on large. The maintainer accepted the measured 1.4.2 exception. [1.4.2 measurements](../bench/results/guard-v1.4.2.json)
+   - The first-frame budget in one interleaved `bench.py` run is `t_content(FastMD) − t_content(baseline-win32)` ≤ 0 ms on medium and ≤ +15 ms on large. The maintainer accepted the measured 1.4.3 exception. [1.4.3 measurements](../bench/results/guard-v1.4.3.json)
 2. **Every task is closed by three checks:**
    - a speed measurement — the command in §2;
    - a UI test — `python app/tests/ui_smoke.py`, with a check of its own added for a new feature;
