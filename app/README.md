@@ -94,7 +94,7 @@ The page keeps its look: the caret moves over the rendered text, and every chang
 | Objects | a click on a formula, diagram, picture, HTML block or front matter opens its source under it, and the page redraws it as you type; Ctrl+Enter keeps the change, Esc takes it back. Enter or F2 opens a selected object's source |
 | Links | Ctrl+click opens a link; with the caret in a link a bubble offers "Edit", "Remove" and "Open" |
 | Undo / save | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z); Ctrl+S saves now (with autosave on this is rarely needed) |
-| Clipboard | Ctrl+C / Ctrl+X / Ctrl+V. Ctrl+Shift+C copies as Markdown. Rendered editing preserves FastMD formatting and converts HTML selections from browsers to Markdown. Plain text and source-view pastes use the text on the clipboard. |
+| Clipboard | Ctrl+C / Ctrl+X / Ctrl+V. Ctrl+Shift+C copies as Markdown. Rendered editing preserves FastMD formatting and converts HTML selections from browsers to Markdown. Plain text and source-view pastes use the text on the clipboard. A picture on the clipboard (a screenshot, an image copied in a browser) is saved as `images/image-<date>-<time>.png` beside the document and put in. |
 | Menu | right click: undo, cut, copy, paste, the link and table actions, "Edit source…" on an object, save, "Save as…", "Finish editing" |
 | Search, outline, zoom | Ctrl+F, Ctrl+Shift+O, Ctrl+wheel work as in reading mode; the toolbar's first button opens the outline |
 

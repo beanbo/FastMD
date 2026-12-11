@@ -268,7 +268,8 @@ const Pair kStr[] = {
     // Phase 2b
     {L"Здесь это форматирование не получится", L"This formatting cannot be applied here", L"此处无法应用该格式"},
     {L"Столбец %d", L"Column %d", L"第 %d 列"},
-    {L"Вставка картинок из буфера пока не поддерживается — перетащите файл сюда", L"Pasting pictures from the clipboard is not supported yet — drop the file here", L"尚不支持从剪贴板粘贴图片——请将文件拖到这里"},
+    {L"Не удалось сохранить картинку из буфера в папку images", L"Could not save the clipboard picture to the images folder",
+     L"无法将剪贴板中的图片保存到 images 文件夹"},
     // Phase 2c
     {L"Ctrl+щелчок — открыть ссылку", L"Ctrl+click — open link", L"Ctrl+单击 — 打开链接"},
     // Phase 3a: popovers
@@ -339,6 +340,11 @@ const Pair kStr[] = {
     {L"Файлы", L"Files", L"最近文件"},
     {L"Оглавление", L"Outline", L"大纲"},
     {L"Нет недавних документов", L"No recent documents", L"没有最近文件"},
+    // a picture pasted from the clipboard
+    {L"Картинка сохранена: %s", L"Picture saved: %s", L"图片已保存: %s"},
+    {L"Сначала сохраните документ (Ctrl+S): картинка из буфера ляжет в папку images рядом с ним",
+     L"Save the document first (Ctrl+S): the clipboard picture goes into an images folder beside it",
+     L"请先保存文档 (Ctrl+S)：剪贴板中的图片将存入其旁边的 images 文件夹"},
 };
 static_assert(std::size(kStr) == S_COUNT, "one entry per StrId");
 std::atomic<UiLang> g_lang{UL_RU};  // document parsing can read the UI language on a worker

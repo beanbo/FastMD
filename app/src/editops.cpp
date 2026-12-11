@@ -1563,7 +1563,11 @@ EditResult OpInsertImage(const EditCtx& c, const EditState& st, std::wstring_vie
     }
     uint16_t tr = 0;
     TextPos f = FocusOf(c, st, &tr);
-    if (!InPh(st) && (st.atom >= 0 || !ValidBlock(d, f.block) || d.blocks[f.block].kind == BK_CODE))
+    // after the block too when the caret stands at a block object (a picture alone in its paragraph - the one just put
+    // in, say, so a second paste lands after it - a diagram, a rule): there is no text to put it in
+    if (!InPh(st) && (st.atom >= 0 || !ValidBlock(d, f.block) || d.blocks[f.block].kind == BK_CODE ||
+                      d.blocks[f.block].kind == BK_IMAGE || d.blocks[f.block].kind == BK_HR ||
+                      (d.blockSrc[f.block].flags & BS_OBJECT)))
         return InsertBlock(c, st, {t}, 0, (uint32_t)t.size(), false);
     // At a paragraph's end a picture is a paragraph of its own after it: glued to the text it would be a picture in
     // its last line, as tall as the picture (Phase 4 notes). In the middle of a line it stays in the line.

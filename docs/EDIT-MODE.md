@@ -1500,9 +1500,15 @@ openers of spans that go on after it come last; a selection over a span's whole 
   1. the private format;
   2. `CF_HDROP` with picture files → `![stem](dest)` per file, blank-separated (§8.8); other files → toast «Вставить
      можно только картинки» / "Only pictures can be pasted";
-  3. `CF_UNICODETEXT`, taken as Markdown source;
-  4. only a bitmap (`CF_DIB`) → toast «Вставка картинок из буфера пока не поддерживается — перетащите файл сюда» /
-     "Pasting pictures from the clipboard is not supported yet — drop the file here".
+  3. `HTML Format` from a browser, converted to Markdown, else `CF_UNICODETEXT`, taken as Markdown source;
+  4. a picture with no text beside it (blank or no `CF_UNICODETEXT`: a screenshot, a browser's "Copy image" whose HTML
+     is only an `<img>`; cells from a spreadsheet bring a bitmap too, and their text wins) — the `PNG` (or `image/png`) format, written byte for byte, else a bitmap (`CF_DIBV5` / `CF_DIB`,
+     encoded to PNG by WIC: opaque unless a V4/V5 header has an alpha mask that some pixel uses) → saved as
+     `<document folder>\images\image-YYYYMMDD-HHMMSS[-n].png` (the folder made when missing), then put in as a picture
+     file is (§8.8), with the toast «Картинка сохранена: images/…» / "Picture saved: images/…". A file that cannot be
+     written → toast «Не удалось сохранить картинку из буфера в папку images» / "Could not save the clipboard picture to
+     the images folder"; an insert that is refused removes the file again. Undo takes the reference out, not the file. A Ctrl+N draft has no
+     folder yet → toast «Сначала сохраните документ (Ctrl+S): …» / "Save the document first (Ctrl+S): …".
 - **Transformation** (`OpPaste`): line ends normalised to `E` (D15); over a selection → replace (§7.9); lines 2…n get
   the target block's `ContPrefix` (blank lines `BlankPrefix`); in a code block the pasted indentation is kept after
   the prefix; in a table cell line ends → `<br>`, `|` → `\|`; in an ATX heading line ends → blanks; lone surrogates →
@@ -1633,7 +1639,7 @@ phantom the phantom **becomes** the new block.
 | `CMD_INS_FORMULA` | selection in one block → `$` + its rendered text + `$`; else `$x$` at the caret (separating blanks per §7.5) | the formula popup opens with `x` selected |
 | `CMD_INS_FORMULA_BLOCK` | after the block: `$$`, `x`, `$$` on three lines | popup, `x` selected |
 | `CMD_INS_DIAGRAM` (arg 0–8) | after the block: ```` ```mermaid ````, the template lines, ```` ``` ```` | the diagram popup opens |
-| `CMD_INS_IMAGE` | file dialog (`GetOpenFileNameW`, or `FASTMD_OPEN_FILE`); `![stem](dest)` inline at the caret, or its own paragraph in a phantom / after a non-text block | after the picture |
+| `CMD_INS_IMAGE` | file dialog (`GetOpenFileNameW`, or `FASTMD_OPEN_FILE`); `![stem](dest)` inline at the caret, or its own paragraph in a phantom / after a non-text block (code, a picture alone in its paragraph, a rule, another block object) | after the picture |
 | `CMD_INS_HR` | after the block: `---` | a `PH_AFTER` phantom after the HR (UX-3) |
 
 **Picture destinations** (UX-14): relative to the document folder with `/` when on the same volume; another volume →
