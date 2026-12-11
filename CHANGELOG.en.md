@@ -4,6 +4,13 @@
 
 Format: [version] — date — what changed. Plans are in [docs/PLAN.md](docs/PLAN.en.md).
 
+## [1.4.3] — 11.12.2026
+
+- **Pictures from the clipboard.** Ctrl+V in edit mode pastes a screenshot or an image copied in a browser: it is saved as `images/image-<date>-<time>.png` beside the document, and the text gets a link to the file. Before, FastMD only asked for the file to be dropped.
+- **Several pictures in a row.** A second picture put in right after the first is no longer refused; it goes after it.
+
+[Downloads](https://github.com/beanbo/FastMD/releases/tag/v1.4.3) · [Release notes](docs/RELEASE-1.4.3.md#english)
+
 ## [1.4.2] — 08.12.2026
 
 - **Explorer thumbnails.** Windows can supply Markdown as a stream and cache the generated thumbnail.

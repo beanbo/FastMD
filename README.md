@@ -13,9 +13,9 @@ English · [Русский](README.ru.md)
 **[Download the latest stable release](https://github.com/beanbo/FastMD/releases/latest)**
 
 1. [FastMD-Setup.exe](https://github.com/beanbo/FastMD/releases/latest/download/FastMD-Setup.exe) — a per-user install, no administrator rights: a Start menu shortcut, the `.md` association, a preview pane in Explorer. Uninstalls through Settings → Apps.
-2. Or [FastMD-1.4.2-win-x64.zip](https://github.com/beanbo/FastMD/releases/download/v1.4.2/FastMD-1.4.2-win-x64.zip) — unpack it anywhere and run `FastMD.exe`; to make `.md` files open on a double click, pick "Open .md files with FastMD…" from the context menu and confirm the choice in Settings.
+2. Or [FastMD-1.4.3-win-x64.zip](https://github.com/beanbo/FastMD/releases/download/v1.4.3/FastMD-1.4.3-win-x64.zip) — unpack it anywhere and run `FastMD.exe`; to make `.md` files open on a double click, pick "Open .md files with FastMD…" from the context menu and confirm the choice in Settings.
 
-[What’s new in 1.4.2](docs/RELEASE-1.4.2.md#english)
+[What’s new in 1.4.3](docs/RELEASE-1.4.3.md#english)
 
 The exe is not signed yet, so on the first run Windows SmartScreen may warn you: "More info" → "Run anyway". Code signing is waiting on a certificate (task 5.5).
 
