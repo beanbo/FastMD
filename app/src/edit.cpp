@@ -15,6 +15,7 @@
 #include <cstdarg>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wincodec.h>
 
 namespace {
 bool EnvOn(const wchar_t* name) {
@@ -2436,12 +2437,148 @@ void Cut() {
     Apply(std::move(r));
 }
 
+// ---- a picture alone on the clipboard (§7.11): saved as a PNG into `images\` beside the document, then put in as a
+// picture file is. The "PNG" format (browsers, Office, the Snipping Tool: with its transparency) is written as it is; a
+// bitmap (CF_DIBV5 / CF_DIB: PrintScreen and most programs) is encoded by WIC.
+bool ReadGlobal(HANDLE h, std::vector<uint8_t>& out) {
+    const SIZE_T n = h ? GlobalSize(h) : 0;
+    const uint8_t* p = n ? (const uint8_t*)GlobalLock(h) : nullptr;
+    if (!p) return false;
+    out.assign(p, p + n);
+    GlobalUnlock(h);
+    return true;
+}
+
+// a packed DIB -> top-down BGRA rows. `alpha` when the header says the fourth byte is alpha (a V4/V5 header with an
+// alpha mask) and some pixel uses it; otherwise opaque, as PrintScreen and most programs leave that byte 0 or junk.
+bool DibPixels(const std::vector<uint8_t>& dib, std::vector<uint32_t>& px, UINT& w, UINT& h, bool& alpha) {
+    BITMAPINFOHEADER bih;
+    if (dib.size() < sizeof bih) return false;
+    memcpy(&bih, dib.data(), sizeof bih);
+    const int64_t hh = bih.biHeight < 0 ? -(int64_t)bih.biHeight : bih.biHeight;
+    if (bih.biSize < sizeof bih || bih.biSize > dib.size() || bih.biWidth <= 0 || hh <= 0 || bih.biPlanes != 1 ||
+        (uint64_t)bih.biWidth * hh > (1u << 27))
+        return false;
+    w = (UINT)bih.biWidth;
+    h = (UINT)hh;
+    const bool fields = bih.biCompression == BI_BITFIELDS;
+    uint32_t mask[4] = {};  // R, G, B, A: after the old header, inside a V4/V5 one
+    memcpy(mask, dib.data() + sizeof bih, std::min<size_t>(dib.size() - sizeof bih, bih.biSize >= 108 ? 16 : fields ? 12 : 0));
+    // where the bits begin: the header, the masks an old header is followed by, the colour table
+    size_t off = bih.biSize + (bih.biSize == sizeof bih && fields ? 12 : 0);
+    off += 4 * (size_t)(bih.biClrUsed ? bih.biClrUsed : bih.biBitCount <= 8 ? 1u << bih.biBitCount : 0);
+    const size_t stride = ((size_t)w * bih.biBitCount + 31) / 32 * 4;
+    const bool plain = bih.biCompression == BI_RGB || fields;
+    if (off > dib.size() || (plain ? dib.size() - off < stride * h : !bih.biSizeImage || dib.size() - off < bih.biSizeImage))
+        return false;
+    px.assign((size_t)w * h, 0);
+    if (bih.biBitCount == 32 && plain && (!fields || (mask[0] == 0xFF0000 && mask[1] == 0xFF00 && mask[2] == 0xFF))) {
+        for (UINT y = 0; y < h; y++)
+            memcpy(&px[(size_t)y * w], dib.data() + off + stride * (bih.biHeight < 0 ? y : h - 1 - y), (size_t)w * 4);
+        alpha = bih.biSize >= 108 && fields && mask[3] == 0xFF000000u;
+        if (alpha) {
+            alpha = false;
+            for (uint32_t p : px) if (p >> 24) { alpha = true; break; }
+        }
+    } else {  // every other depth, palette and compression: GDI draws it into a 32-bit top-down section
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = (LONG)w;
+        bi.bmiHeader.biHeight = -(LONG)h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        void* bits = nullptr;
+        HDC dc = CreateCompatibleDC(nullptr);
+        HBITMAP bm = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+        bool ok = false;
+        if (bm) {
+            HGDIOBJ old = SelectObject(dc, bm);
+            ok = SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, dib.data() + off, (const BITMAPINFO*)dib.data(), DIB_RGB_COLORS) > 0;
+            GdiFlush();
+            if (ok) memcpy(px.data(), bits, px.size() * 4);
+            SelectObject(dc, old);
+            DeleteObject(bm);
+        }
+        if (dc) DeleteDC(dc);
+        if (!ok) return false;
+        alpha = false;
+    }
+    if (!alpha)
+        for (uint32_t& p : px) p |= 0xFF000000u;
+    return true;
+}
+
+bool WritePng(const std::wstring& path, const std::vector<uint32_t>& px, UINT w, UINT h, bool alpha) {
+    IWICImagingFactory* wic = nullptr;
+    IWICBitmap* bm = nullptr;
+    IWICStream* st = nullptr;
+    IWICBitmapEncoder* enc = nullptr;
+    IWICBitmapFrameEncode* fr = nullptr;
+    WICPixelFormatGUID fmt = alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR;  // opaque: 3 bytes
+    const bool ok =
+        SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+        SUCCEEDED(wic->CreateBitmapFromMemory(w, h, alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat32bppBGR, w * 4,
+                                              (UINT)(px.size() * 4), (BYTE*)px.data(), &bm)) &&
+        SUCCEEDED(wic->CreateStream(&st)) && SUCCEEDED(st->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+        SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) &&
+        SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) &&
+        SUCCEEDED(fr->Initialize(nullptr)) && SUCCEEDED(fr->SetSize(w, h)) && SUCCEEDED(fr->SetPixelFormat(&fmt)) &&
+        SUCCEEDED(fr->WriteSource(bm, nullptr)) && SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit());
+    SafeRelease(fr);
+    SafeRelease(enc);
+    SafeRelease(st);  // (closes the file)
+    SafeRelease(bm);
+    SafeRelease(wic);
+    return ok;
+}
+
+// `<document folder>\images\image-YYYYMMDD-HHMMSS[-n].png`, a name not taken yet; empty when the folder cannot be made
+std::wstring NewPicturePath() {
+    std::wstring dir = DirOf(g.path) + L"images";
+    if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return {};
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t name[48];
+    swprintf_s(name, L"\\image-%04u%02u%02u-%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    for (int i = 1; i < 1000; i++) {
+        std::wstring p = dir + name + (i > 1 ? L"-" + std::to_wstring(i) : std::wstring()) + L".png";
+        if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) return p;
+    }
+    return {};
+}
+
+// the file it was saved to, empty when it could not be (a half-written file is removed)
+std::wstring SaveClipboardPicture(const std::vector<uint8_t>& png, const std::vector<uint8_t>& dib) {
+    std::wstring path = NewPicturePath();
+    if (path.empty()) return {};
+    bool ok = false;
+    if (!png.empty()) {
+        HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD wrote = 0;
+            ok = WriteFile(f, png.data(), (DWORD)png.size(), &wrote, nullptr) && wrote == png.size();
+            ok &= CloseHandle(f) != FALSE;
+        }
+    } else {
+        std::vector<uint32_t> px;
+        UINT w = 0, h = 0;
+        bool alpha = false;
+        ok = DibPixels(dib, px, w, h, alpha) && WritePng(path, px, w, h, alpha);
+    }
+    if (!ok) {
+        DeleteFileW(path.c_str());
+        path.clear();
+    }
+    return path;
+}
+
 // Paste (§7.11), from the first of: FastMD's own format (the balanced slice a copy in edit mode put there), picture
 // files (CF_HDROP: `![stem](dest)` each; other files only get a toast), HTML from a browser/chat page (converted to
-// Markdown so <pre> blocks and headings survive), then plain text taken as Markdown source. A picture alone (a
-// bitmap) cannot be pasted yet, and a toast says what works instead.
+// Markdown so <pre> blocks and headings survive), then plain text taken as Markdown source, and a picture with no text
+// beside it (PNG or a bitmap: a screenshot, a browser's "Copy image", whose HTML is only an <img>) - saved into
+// `images\` beside the document, then put in as a picture file.
 bool IsPicture(const std::wstring& path);
-void InsertPictures(const std::vector<std::wstring>& files);
+bool InsertPictures(const std::vector<std::wstring>& files);
 void Paste() {
     if (g.editModal > 0) return;
     EditSync();
@@ -2450,7 +2587,8 @@ void Paste() {
     std::wstring text, plain;
     std::string htmlBytes;
     std::vector<std::wstring> pics;
-    bool priv = false, picture = false, others = false;
+    std::vector<uint8_t> png, dib;
+    bool priv = false, others = false;
     if (OpenClipboardRetry()) {
         if (HANDLE h = GetClipboardData(fmtMd)) {  // our own balanced slice wins
             priv = true;
@@ -2482,9 +2620,22 @@ void Paste() {
                     }
                 }
                 if (htmlBytes.empty()) text = plain;
+                // a picture with no text beside it: its PNG bytes when there, else the bitmap (cells copied from a
+                // spreadsheet come with a bitmap too, and their text wins)
+                if (plain.find_first_not_of(L" \t\r\n") == std::wstring::npos) {
+                    static const UINT fmtPng = RegisterClipboardFormatW(L"PNG"), fmtMime = RegisterClipboardFormatW(L"image/png");
+                    HANDLE p = GetClipboardData(fmtPng);
+                    if (!p) p = GetClipboardData(fmtMime);
+                    if (!ReadGlobal(p, png) || png.size() < 8 || memcmp(png.data(), "\x89PNG\r\n\x1a\n", 8) != 0) {
+                        png.clear();
+                        if (!ReadGlobal(GetClipboardData(CF_DIBV5), dib)) ReadGlobal(GetClipboardData(CF_DIB), dib);
+                    }
+                    if (!png.empty() || !dib.empty()) {
+                        htmlBytes.clear();
+                        text.clear();
+                    }
+                }
             }
-            if (text.empty() && htmlBytes.empty() && pics.empty() && !others)
-                picture = IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_BITMAP);
         }
         CloseClipboard();
     }
@@ -2495,7 +2646,23 @@ void Paste() {
     if (!pics.empty()) InsertPictures(pics);
     if (others) ShowToast(Tr(S_ED_ONLY_PICTURES), 3000);
     else if (!text.empty()) Apply(OpPaste(Ctx(), s.st, text, priv));
-    else if (picture) ShowToast(Tr(S_ED_PASTE_PICTURE), 4000);
+    else if (!png.empty() || !dib.empty()) {
+        if (g.path.empty()) {  // a Ctrl+N draft has no folder to put the picture beside yet
+            ShowToast(Tr(S_ED_PICTURE_NEEDS_SAVE), 4000);
+            return;
+        }
+        std::wstring file = SaveClipboardPicture(png, dib);
+        if (file.empty()) {
+            ShowToast(Tr(S_ED_PASTE_PICTURE), 4000);
+            return;
+        }
+        if (!InsertPictures({file})) {  // (refused, with its toast: the file it was saved to goes again)
+            DeleteFileW(file.c_str());
+            RemoveDirectoryW((DirOf(g.path) + L"images").c_str());  // (only when that left it empty)
+            return;
+        }
+        ShowToast(Format(S_ED_PICTURE_SAVED_FMT, (L"images/" + FileNameOf(file)).c_str()), 2500);
+    }
 }
 
 // ---- undo and redo (§11): verified - a history that no longer fits the text is dropped, never applied
@@ -3020,7 +3187,7 @@ std::vector<std::wstring> PickPictures() {
     return out;
 }
 // `![stem](dest)` for each, one after the other, at the caret (§8.8)
-void InsertPictures(const std::vector<std::wstring>& files) {
+bool InsertPictures(const std::vector<std::wstring>& files) {
     std::wstring dests, alts;
     for (const std::wstring& f : files) {
         if (!dests.empty()) dests += L'\n', alts += L'\n';
@@ -3028,7 +3195,7 @@ void InsertPictures(const std::vector<std::wstring>& files) {
         std::wstring name = FileNameOf(f);
         alts += name.substr(0, name.find_last_of(L'.'));
     }
-    if (!dests.empty() && g.editModal == 0) Apply(OpInsertImage(Ctx(), s.st, dests, alts));
+    return !dests.empty() && g.editModal == 0 && Apply(OpInsertImage(Ctx(), s.st, dests, alts));
 }
 // [Choose file…] of a picture's popup: the path field gets it, as if typed
 void ChoosePictureFile() {
@@ -4594,7 +4761,8 @@ void EditContextMenu(int sx, int sy, bool keyboard) {
     AppendMenuW(m, MF_STRING | (sel ? 0 : MF_GRAYED), CMD_COPY_MD, Tr(S_MENU_COPY_MD));
     const bool paste = IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(CF_HDROP) ||
                        IsClipboardFormatAvailable(RegisterClipboardFormatW(L"FastMD Markdown")) ||
-                       IsClipboardFormatAvailable(RegisterClipboardFormatW(L"HTML Format"));
+                       IsClipboardFormatAvailable(RegisterClipboardFormatW(L"HTML Format")) ||
+                       IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG"));
     AppendMenuW(m, MF_STRING | (paste ? 0 : MF_GRAYED), CMD_PASTE, Tr(S_ED_MENU_PASTE));
     if (link >= 0) {  // on a link: its address, its removal, and opening it (§2.9)
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);

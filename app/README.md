@@ -2,7 +2,7 @@
 
 English · [Русский](README.ru.md)
 
-**62.5 ms** from launch to the first rendered frame for a 53 KB document in FastMD 1.4.2. The empty Win32 window measured 61.7 ms in the same interleaved run. For a 3.7 MB document, the medians were 63.6 and 61.7 ms. [Reference PC measurements](../bench/results/guard-v1.4.2.json)
+**65.5 ms** from launch to the first rendered frame for a 53 KB document in FastMD 1.4.3. The empty Win32 window measured 61.6 ms in the same interleaved run. For a 3.7 MB document, the medians were 67.8 and 64.0 ms. [Reference PC measurements](../bench/results/guard-v1.4.3.json)
 For comparison: Void opens its window in 1.4 s, VS Code in 1.1 s, Typora in 1.7 s (the details are in [../REPORT.md](../REPORT.md)).
 
 The stack: **C++20, Win32, DirectWrite, md4c**.
@@ -94,7 +94,7 @@ The page keeps its look: the caret moves over the rendered text, and every chang
 | Objects | a click on a formula, diagram, picture, HTML block or front matter opens its source under it, and the page redraws it as you type; Ctrl+Enter keeps the change, Esc takes it back. Enter or F2 opens a selected object's source |
 | Links | Ctrl+click opens a link; with the caret in a link a bubble offers "Edit", "Remove" and "Open" |
 | Undo / save | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z); Ctrl+S saves now (with autosave on this is rarely needed) |
-| Clipboard | Ctrl+C / Ctrl+X / Ctrl+V. Ctrl+Shift+C copies as Markdown. Rendered editing preserves FastMD formatting and converts HTML selections from browsers to Markdown. Plain text and source-view pastes use the text on the clipboard. |
+| Clipboard | Ctrl+C / Ctrl+X / Ctrl+V. Ctrl+Shift+C copies as Markdown. Rendered editing preserves FastMD formatting and converts HTML selections from browsers to Markdown. Plain text and source-view pastes use the text on the clipboard. A picture on the clipboard (a screenshot, an image copied in a browser) is saved as `images/image-<date>-<time>.png` beside the document and put in. |
 | Menu | right click: undo, cut, copy, paste, the link and table actions, "Edit source…" on an object, save, "Save as…", "Finish editing" |
 | Search, outline, zoom | Ctrl+F, Ctrl+Shift+O, Ctrl+wheel work as in reading mode; the toolbar's first button opens the outline |
 

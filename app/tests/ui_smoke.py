@@ -5551,13 +5551,14 @@ IMAGE_DOC = "# Картинки\n\nАбзац перед картинками.\n
 
 def test_edit_image():
     """§8.8, §7.11, §2.8 (3b): the picture dialog (FASTMD_OPEN_FILE) puts `![name](<img/…>)` in; a dropped picture goes
-    in where it was dropped; CF_HDROP pasted puts pictures in, other files get a toast; a bitmap alone gets its toast and
-    changes nothing"""
+    in where it was dropped; CF_HDROP pasted puts pictures in, other files get a toast; a picture alone (a bitmap, or the
+    PNG format) is saved as images/image-<time>.png beside the document and put in"""
     ok = True
     doc = OUT / "edit-image.md"
     doc.write_bytes(IMAGE_DOC.encode("utf-8"))
     pic = OUT / "img" / "Снимок экрана.png"
     shutil.copy(OUT / "img" / "diagram0.png", pic)
+    made = []  # pictures pasted from the clipboard, saved into OUT/images
     set_reg("EditHintShown", 1)
     proc, hwnd = launch_edit(doc, {"FASTMD_AUTOSAVE_MS": "60000", "FASTMD_OPEN_FILE": str(pic)})
     try:
@@ -5595,20 +5596,51 @@ def test_edit_image():
             q(hwnd, "SRC_HASH", 0) == src_hash(text)
         ok &= check("edit 3b: pasted picture files (CF_HDROP) go in; another file: the toast, nothing changes", pasted and only,
                     f"pasted {pasted}, toast {only}")
-        # a bitmap alone: the toast that says what works instead, nothing changes
-        dib = bytes(ctypes.c_uint32(40)) + bytes(ctypes.c_int32(1)) + bytes(ctypes.c_int32(1)) + b"\x01\x00\x20\x00" + bytes(24) + b"\xff\xff\xff\xff"
-        clipboard_formats([(8, dib)])  # CF_DIB
-        cmd(hwnd, "PASTE", 0.5)
-        toast = toast_said(hwnd, "Вставка картинок из буфера пока не поддерживается — перетащите файл сюда",
-                           "Pasting pictures from the clipboard is not supported yet — drop the file here")
-        ok &= check("edit 3b: a bitmap alone on the clipboard: the toast, nothing changes",
-                    toast and q(hwnd, "SRC_HASH", 0) == src_hash(text), f"toast {toast}")
+        # a picture alone on the clipboard: saved as images/image-<time>.png beside the document, then put in as a file -
+        # here twice in a row, the caret right after a picture alone in its paragraph: each goes after the one before
+        def pasted_picture(items):
+            before = set(images.glob("image-*.png")) if images.exists() else set()
+            clipboard_formats(items)
+            cmd(hwnd, "PASTE", 0.6)
+            new = sorted(set(images.glob("image-*.png")) - before) if images.exists() else []
+            made.extend(new)
+            if len(new) != 1:
+                return None, False
+            ref = f"![{new[0].stem}](images/{new[0].name})"
+            saved = saved_text(hwnd, doc)
+            # (where it lands - inline or a paragraph of its own - is §8.8's business: the rest must be unchanged)
+            fits = ref in saved and "".join(saved.replace(ref, "", 1).split()) == "".join(text.split())
+            toast = toast_said(hwnd, f"Картинка сохранена: images/{new[0].name}", f"Picture saved: images/{new[0].name}")
+            return new[0], fits and toast, saved
+
+        images = OUT / "images"
+        # a bitmap (CF_DIB, 2 × 2, bottom-up, 32-bit with a junk fourth byte): WIC encodes it, opaque
+        dib = (bytes(ctypes.c_uint32(40)) + bytes(ctypes.c_int32(2)) + bytes(ctypes.c_int32(2)) + b"\x01\x00\x20\x00" +
+               bytes(24) + b"\x00\x00\xff\x00\x00\xff\x00\x00\xff\x00\x00\x00\xff\xff\xff\x00")
+        got = pasted_picture([(8, dib)])  # CF_DIB
+        png = got[0].read_bytes() if got[0] else b""
+        ok &= check("clipboard picture: a bitmap alone is saved as images/image-<time>.png (2 × 2 PNG) and put in, "
+                    "with its toast", got[1] and png[:8] == b"\x89PNG\r\n\x1a\n" and png[16:24] == b"\0\0\0\2\0\0\0\2",
+                    f"file {got[0]}, fits {got[1]}")
+        if got[1]:
+            text = got[2]
+        # the "PNG" format (browsers, Office, the Snipping Tool): its bytes are written as they are
+        src_png = (OUT / "img" / "diagram0.png").read_bytes()
+        got = pasted_picture([(u32.RegisterClipboardFormatW("PNG"), src_png), (8, dib)])
+        ok &= check("clipboard picture: the PNG format is preferred and written byte for byte",
+                    got[1] and got[0].read_bytes() == src_png, f"file {got[0]}, fits {got[1]}")
+        if got[1]:
+            text = got[2]
         ok &= check("edit 3b: saved as it reads", saved_text(hwnd, doc) == text)
         post(hwnd, WM_KEYDOWN, VK["esc"], 0, 0.4)
     finally:
         close_edit(proc, hwnd)
         if pic.exists():
             pic.unlink()
+        for f in made:
+            f.unlink(missing_ok=True)
+        if made and not any((OUT / "images").iterdir()):
+            (OUT / "images").rmdir()
     return ok
 
 
