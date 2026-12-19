@@ -20,4 +20,5 @@ static const PayloadItem kPayload[] = {
     {109, L"THIRD-PARTY-ratex.txt"},
     {110, L"THIRD-PARTY-katex-fonts.txt"},
     {111, L"THIRD-PARTY-mermaid-rs-renderer.txt"},
+    {113, L"THIRD-PARTY-WinZero.txt"},
 };

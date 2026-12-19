@@ -106,6 +106,7 @@ const wchar_t* AlertTitle(const AlertSpec& a) {
 
 struct Builder {
     Doc& d;
+    const std::stop_token* stop = nullptr;
     const wchar_t* srcBase = nullptr;  // the Markdown source, for the text → source map
     const wchar_t* srcEnd = nullptr;
     uint32_t mdBase = 0;               // where md4c's input starts in the source (after the front matter)
@@ -2116,7 +2117,11 @@ struct Builder {
 
 #undef MAPFN
 
-int cbEnter(MD_BLOCKTYPE t, void* det, void* u) { return ((Builder*)u)->Enter(t, det); }
+int cbEnter(MD_BLOCKTYPE t, void* det, void* u) {
+    auto& b = *static_cast<Builder*>(u);
+    if (b.stop && b.stop->stop_requested()) return 1;
+    return b.Enter(t, det);
+}
 int cbLeave(MD_BLOCKTYPE t, void* det, void* u) { return ((Builder*)u)->Leave(t, det); }
 int cbSpanEnter(MD_SPANTYPE t, void* det, void* u) { return ((Builder*)u)->SpanEnter(t, det); }
 int cbSpanLeave(MD_SPANTYPE t, void* det, void* u) { return ((Builder*)u)->SpanLeave(t, det); }
@@ -2139,10 +2144,12 @@ const MD_FASTMD_HOOKS kHooks = {hkLeaf, hkVerbatim, hkBreak, hkSpan, hkCell, hkF
 }  // namespace
 
 bool ParseMarkdown(Doc& d, const wchar_t* src, size_t n, const ParseOptions* opt) {
+    if (opt && opt->stop && opt->stop->stop_requested()) return false;
     d.text.reserve(n);
     d.runs.reserve(n / 24 + 16);
     d.blocks.reserve(n / 60 + 16);
     Builder b(d);
+    b.stop = opt ? opt->stop : nullptr;
     b.origSrc = src;
     // Edit mode's map (§4.3), with raw-while-typing's masks and raw-text leaves (§6.9): a masked offset is parsed as
     // U+E000 in a copy of the source (the offsets stay the same) and gets its own character back in the text below.
@@ -2197,6 +2204,7 @@ bool ParseMarkdown(Doc& d, const wchar_t* src, size_t n, const ParseOptions* opt
     p.text = cbText;
     p.fastmd = b.map ? &kHooks : nullptr;
     int rc = md_parse(src + skip, (MD_SIZE)(n - skip), &p, &b);
+    if (b.stop && b.stop->stop_requested()) return false;
     b.EndLeaf();
     for (auto& q : d.quotes)  // empty quotes are marked with first = UINT32_MAX and skipped when drawing
         if (q.last == UINT32_MAX || q.last < q.first || q.first >= d.blocks.size()) q.first = q.last = UINT32_MAX;

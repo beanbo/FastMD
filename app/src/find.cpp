@@ -5,6 +5,7 @@
 // stays IME-free. The box posts its text and the keys it does not handle back to the UI thread (never SendMessage:
 // no cross-thread waits).
 #include "app.h"
+#include "find_literal.h"
 #include <commctrl.h>
 
 namespace {
@@ -314,7 +315,7 @@ static bool FindMatches(bool keepCurrent, uint32_t prev) {
         if (needle.size() != g.findQuery.size()) needle = g.findQuery;
     }
     size_t pos = 0;
-    while ((pos = hay->find(needle, pos)) != std::wstring::npos) {
+    while ((pos = FindLiteral(*hay, needle, pos)) != std::wstring::npos) {
         if (g.cfg.findWord && !WholeWordAt(text, pos, needle.size())) { pos++; continue; }
         g.matches.push_back((uint32_t)pos);
         pos += needle.size();

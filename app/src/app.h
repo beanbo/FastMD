@@ -42,7 +42,8 @@ enum : UINT_PTR { TIMER_TOAST = 1, TIMER_RELOAD = 2, TIMER_AUTOSCROLL = 3, TIMER
                   // edit mode (§13.3); the bar slide runs in the message loop's animation branch, not on a timer
                   TIMER_CARET = 6, TIMER_EDIT_SAVE = 7, TIMER_EDIT_RETRY = 8, TIMER_EDIT_IDLE = 9, TIMER_EDIT_REPARSE = 10,
                   TIMER_EDIT_JOURNAL = 11, TIMER_EDIT_POPUP = 12, TIMER_EDIT_UI = 13,
-                  TIMER_TSF = 14 };  // once, after the first frame: the keyboard layout switch
+                  TIMER_TSF = 14,    // once, after the first frame: the keyboard layout switch
+                  TIMER_FULLDOC = 15 };
 
 // WM_COMMAND ids (menus; tests and automation drive the viewer with them too — keep the numbers stable)
 enum Cmd : UINT {
@@ -105,6 +106,7 @@ enum Query : UINT {
     Q_TABLE_DIVIDER = 79,     /* lp = x | y << 16 (client px) → block << 16 | column, -1 none */
     Q_FONT_SET = 80,          // active document font set
     Q_UNTITLED = 81,          // 1 while the current document is an unsaved in-memory Ctrl+N document
+    Q_FULL_PENDING = 82, Q_STAGED_READ = 83, Q_SCALING_IMAGES = 84,
 };
 
 // what can be dragged out of the window, and the formats it is offered in (drag.cpp)
@@ -147,7 +149,7 @@ struct MeasureJob {
 
 // Worker threads that read the document are joined by kind (EDIT-MODE.md §5.1): an edit waits only for the measure
 // jobs, which stop within one block; opening a document waits for everything Spawn started.
-enum WorkerKind : uint8_t { WK_OTHER, WK_MEASURE, WK_SCALE, WK_FULLPARSE };
+enum WorkerKind : uint8_t { WK_OTHER, WK_MEASURE, WK_SCALE };
 struct Worker { HANDLE h; WorkerKind kind; };
 
 // The render table (EDIT-MODE.md §5.2, UI thread only): one entry per picture, formula or diagram source and render
@@ -215,8 +217,7 @@ struct App {
     bool HasDocument() const { return untitled || !path.empty(); }
     std::wstring src;              // UTF-16 source (immutable while workers run)
     Doc doc;
-    std::atomic<Doc*> fullDoc{nullptr};
-    bool fullPending = false, loadFailed = false;
+    bool fullPending = false, loadFailed = false, stagedRead = false;
     bool scalingImages = false;    // a scaler thread is making display-size copies right now
     bool editing = false;          // edit mode (docs/EDIT-MODE.md; entered from Phase 2a on)
     bool sourceView = false;       // Ctrl+/ toggle: show raw markdown source instead of rendered blocks
@@ -288,10 +289,9 @@ struct App {
 
     // ---- threads
     HANDLE docThread = nullptr;
-    std::vector<Worker> workers;      // Spawn: measure, scale, full parse (the picture worker and the updater are detached)
+    std::vector<Worker> workers;      // Spawn: measure, scale (the picture worker and the updater are detached)
     SRWLOCK workersLock = SRWLOCK_INIT;
     std::atomic<uint32_t> gen{0};     // layout generation: bumped whenever the document / widths change → measure jobs stop
-    std::atomic<uint32_t> docGen{0};  // document generation: bumped when the document changes → a full parse is dropped
     std::atomic<bool> closing{false};
     int jobsPending = 0;
     HANDLE watchThread = nullptr, watchStop = nullptr;
@@ -555,7 +555,7 @@ bool RemoteImagesAllowed();          // the privacy setting, plus a one-off allo
 bool DocHasRemoteImages();           // something is waiting to be fetched
 void LoadRemoteImages();             // allow them for this document and start fetching
 void ScheduleImageScaling();         // after a frame: start the scaler if an image was drawn at a size we have no copy of
-void OnScaledImages(std::vector<ScaledImage>* list);
+void OnScaledImages(std::vector<ScaledImage>* list, uint32_t generation);
 void StartMeasure();
 void JoinWorkers();                  // open / reload: stop and wait for every worker that reads the document
 void JoinDocReaders();               // an edit swap: stop the measure jobs and wait for them only (§5.1)

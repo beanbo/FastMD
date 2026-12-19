@@ -12,7 +12,6 @@
 #include "editfile.h"
 #include "html.h"
 #include <commdlg.h>
-#include <cstdarg>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincodec.h>
@@ -293,12 +292,10 @@ uint32_t Percentile(std::vector<uint32_t> v, int pct) {
     return v[std::min(v.size() - 1, v.size() * pct / 100)];
 }
 
-std::wstring Format(StrId id, ...) {
+template<class... Args>
+std::wstring Format(StrId id, Args... args) {
     wchar_t b[1024];
-    va_list ap;
-    va_start(ap, id);
-    _vsnwprintf_s(b, _TRUNCATE, Tr(id), ap);
-    va_end(ap);
+    _snwprintf_s(b, _TRUNCATE, Tr(id), args...);
     return b;
 }
 
@@ -1744,6 +1741,7 @@ static void DropTheirs() {
 }
 
 void EditOnLoad() {
+    s.entryPending = s.fullDocPending = false;  // never edit a later document on an earlier request
     s.undo.Clear();  // a new document session (§11)
     s.saveState = SS_SAVED;
     s.recovery.clear();
@@ -3847,6 +3845,7 @@ int RelativeRefs() {
 // Save As (§10.7, D16): the whole text in the current encoding to a new file, moved over the target; then the document
 // is that file - its path, folder, watcher, identity, mutex, title, recent list.
 bool SaveAs() {
+    if (g.fullPending || g.loadFailed) return false;
     EditSync();
     std::wstring target = SaveAsTarget();
     if (target.empty()) return false;

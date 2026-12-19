@@ -8,6 +8,8 @@ English · [Русский](README.ru.md)
 
 ![FastMD 0.2: table of contents, code, lists](docs/img/fastmd-0.2-light.png)
 
+The [1.5.0 release candidate](docs/RELEASE-1.5.0.md#english) adds staged reads for large documents and an earlier first paint. The download links below point to the published release.
+
 ## Download
 
 **[Download the latest stable release](https://github.com/beanbo/FastMD/releases/latest)**
@@ -126,6 +128,8 @@ pwsh -File app/build.ps1    # → app/build/Release/FastMD.exe
 ### Tests, benchmarks and fuzzing
 
 ```powershell
+./app/build/Release/fastmd-reader-tests.exe
+python -X utf8 app/tests/bench/staged.py --sizes 37 100 --runs 3
 pwsh -File app/tests/edit/run.ps1             # edit mode's core: golden cases and corpus sweeps
 pwsh -File app/tests/bench/run.ps1 -Scaling   # micro-benchmarks + the growth check
 pwsh -File app/tests/fuzz/run.ps1 -Runs 50000 # mutation fuzzing with AddressSanitizer

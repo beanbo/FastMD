@@ -8,6 +8,8 @@
 
 ![FastMD 0.2: оглавление, код, списки](docs/img/fastmd-0.2-light.png)
 
+В [кандидате 1.5.0](docs/RELEASE-1.5.0.md#русский) большие документы загружаются по частям, а готовая страница появляется раньше. Ссылки ниже ведут на опубликованную версию.
+
 ## Скачать
 
 **[Скачать последний стабильный выпуск](https://github.com/beanbo/FastMD/releases/latest)**
@@ -126,6 +128,8 @@ pwsh -File app/build.ps1    # → app/build/Release/FastMD.exe
 ### Тесты, бенчмарки и фаззинг
 
 ```powershell
+./app/build/Release/fastmd-reader-tests.exe
+python -X utf8 app/tests/bench/staged.py --sizes 37 100 --runs 3
 pwsh -File app/tests/edit/run.ps1             # ядро режима правки: эталонные случаи и проходы по корпусу
 pwsh -File app/tests/bench/run.ps1 -Scaling   # микробенчмарки и проверка роста
 pwsh -File app/tests/fuzz/run.ps1 -Runs 50000 # фаззинг мутациями с AddressSanitizer

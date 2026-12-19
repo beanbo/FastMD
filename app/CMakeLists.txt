@@ -1,9 +1,35 @@
 cmake_minimum_required(VERSION 3.25)
 # the one place the version lives: src/version.h (generated) feeds the exe resource and the settings window
-project(FastMD VERSION 1.4.3 LANGUAGES C CXX RC)
+project(FastMD VERSION 1.5.0 LANGUAGES C CXX RC)
 
+option(FASTMD_CXX23 "Use the C++23 dialect for compiler comparisons" OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(FASTMD_CXX23)
+    set(CMAKE_CXX_STANDARD 23)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        set(_dialect "/clang:-std=c++23")
+    elseif(MSVC_VERSION GREATER_EQUAL 1952)
+        set(_dialect "/std:c++23")
+    elseif(MSVC_VERSION GREATER_EQUAL 1943)
+        set(_dialect "/std:c++23preview")
+    else()
+        message(FATAL_ERROR "C++23 requires MSVC 19.43+ or clang-cl")
+    endif()
+    set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "${_dialect}")
+    set(CMAKE_CXX23_EXTENSION_COMPILE_OPTION "${_dialect}")
+    add_compile_definitions(FASTMD_REQUIRE_CXX23)
+endif()
+set(_compile_lto /GL)
+set(_link_lto /LTCG)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    if(CMAKE_LINKER MATCHES "lld-link([.]exe)?$")
+        set(_compile_lto -flto=full)
+    else()
+        set(_compile_lto "")
+    endif()
+    set(_link_lto "")
+endif()
 # Every target names its optimisation level itself (edit mode's sources build with /O1, the rest with /O2): CMake's
 # default /O2 in the Release flags would clash with that
 string(REPLACE "/O2" "" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
@@ -34,18 +60,18 @@ set_source_files_properties(src/settings_ui.cpp src/update.cpp setup/setup.cpp P
     OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/generated/version.h")
 
 add_executable(FastMD WIN32
-    src/view.cpp src/window.cpp src/loader.cpp src/parse.cpp src/html.cpp
+    src/view.cpp src/window.cpp src/loader.cpp src/staged_read.cpp third_party/winzero/blocks.cpp src/parse.cpp src/html.cpp
     src/layout.cpp src/canvas_gdi.cpp
     src/highlight.cpp src/theme.cpp src/util.cpp
     src/find.cpp src/toc.cpp src/home.cpp src/strings.cpp
     third_party/md4c/md4c.c
     res/fastmd.rc)
 
-target_include_directories(FastMD PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_include_directories(FastMD PRIVATE ${CMAKE_BINARY_DIR}/generated third_party/winzero/include)
 target_compile_definitions(FastMD PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS
     MD4C_USE_UTF16)
 target_compile_options(FastMD PRIVATE /utf-8 /W3 /permissive- /Zc:__cplusplus /EHsc
-    $<$<CONFIG:Release>:/O2 /Oi /GL /Gy /DNDEBUG> ${FASTMD_SEC_C})
+    $<$<CONFIG:Release>:/O2 /Oi ${_compile_lto} /Gy /DNDEBUG> ${FASTMD_SEC_C})
 set_source_files_properties(third_party/md4c/md4c.c PROPERTIES COMPILE_OPTIONS "/wd4244;/wd4267")
 
 # Edit mode's sources favour size (docs/EDIT-MODE.md §1 principle 3): none of them is on a hot path except the map
@@ -68,7 +94,7 @@ foreach(lib fastmd_edit fastmd_cold)
     target_compile_definitions(${lib} PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS
         MD4C_USE_UTF16)
     target_compile_options(${lib} PRIVATE /utf-8 /W3 /permissive- /Zc:__cplusplus /EHsc
-        $<$<CONFIG:Release>:/O1 /Oi /GL /Gy /DNDEBUG> ${FASTMD_SEC_C})
+        $<$<CONFIG:Release>:/O1 /Oi ${_compile_lto} /Gy /DNDEBUG> ${FASTMD_SEC_C})
     target_sources(FastMD PRIVATE $<TARGET_OBJECTS:${lib}>)
 endforeach()
 # The resource compiler does not scan dependencies on the version header and icon.
@@ -85,7 +111,7 @@ target_link_options(FastMD PRIVATE
     /DELAYLOAD:winspool.drv /DELAYLOAD:uiautomationcore.dll /DELAYLOAD:uxtheme.dll
     # /MANIFEST:EMBED with our own manifest: incremental linking would expect a separate .manifest file (Debug)
     /INCREMENTAL:NO
-    $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF> ${FASTMD_SEC_L})
+    $<$<CONFIG:Release>:${_link_lto} /OPT:REF /OPT:ICF> ${FASTMD_SEC_L})
 target_link_libraries(FastMD PRIVATE user32 gdi32 dwmapi dwrite ole32 shell32 imm32 windowscodecs comdlg32 advapi32
     winhttp winspool uiautomationcore uxtheme delayimp)
 
@@ -153,6 +179,7 @@ if(FASTMD_SETUP)
     set(PAYLOAD_PREVIEW ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/fastmd-preview.dll)
     set(PAYLOAD_LICENSE ${CMAKE_SOURCE_DIR}/../LICENSE)
     set(PAYLOAD_MD4C ${CMAKE_SOURCE_DIR}/third_party/md4c/LICENSE.md)
+    set(PAYLOAD_WINZERO ${CMAKE_SOURCE_DIR}/third_party/winzero/LICENSE)
     set(PAYLOAD_LUNASVG ${CMAKE_SOURCE_DIR}/third_party/lunasvg/LICENSE)
     set(PAYLOAD_PLUTOVG ${CMAKE_SOURCE_DIR}/third_party/plutovg/LICENSE)
     set(PAYLOAD_RATEX ${CMAKE_SOURCE_DIR}/third_party/ratex/LICENSE-ratex.txt)
@@ -162,7 +189,7 @@ if(FASTMD_SETUP)
     configure_file(setup/setup_payload.rc.in ${SETUP_RC} @ONLY)
     # the resource script embeds files the other targets write, so it must be recompiled when they change
     set_source_files_properties(${SETUP_RC} PROPERTIES OBJECT_DEPENDS
-        "${PAYLOAD_EXE};${PAYLOAD_SVG};${PAYLOAD_TEX};${PAYLOAD_MERMAID};${PAYLOAD_PREVIEW};${CMAKE_BINARY_DIR}/generated/version.h;${FASTMD_ICON}")
+        "${PAYLOAD_EXE};${PAYLOAD_SVG};${PAYLOAD_TEX};${PAYLOAD_MERMAID};${PAYLOAD_PREVIEW};${PAYLOAD_WINZERO};${CMAKE_BINARY_DIR}/generated/version.h;${FASTMD_ICON}")
     add_executable(FastMD_Setup WIN32 setup/setup.cpp ${SETUP_RC})
     set_target_properties(FastMD_Setup PROPERTIES OUTPUT_NAME "FastMD-Setup")
     target_include_directories(FastMD_Setup PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_SOURCE_DIR}/setup)
@@ -186,7 +213,7 @@ endif()
 # Feeds mutated documents to the parser (plan 6.5). Built on request, usually with AddressSanitizer:
 #   pwsh -File tests/fuzz/run.ps1
 option(FASTMD_FUZZ "Build the fuzz harness" OFF)
-option(FASTMD_ASAN "Build it with AddressSanitizer" OFF)
+option(FASTMD_ASAN "Use AddressSanitizer for fuzz and reader tests" OFF)
 if(FASTMD_FUZZ)
     # editcore.cpp: every input is also parsed with edit mode's map and checked by MapSelfCheck
     add_executable(fastmd-fuzz tests/fuzz/fuzz.cpp src/parse.cpp src/html.cpp src/highlight.cpp src/util.cpp
@@ -235,8 +262,17 @@ endif()
 # Edit mode's window-free core (docs/EDIT-MODE.md §14.1): golden cases from tests/edit/cases and property sweeps over
 # the corpus, on the same parser the app uses but with no window and no `g`. The exit code is the number of failures.
 #   pwsh -File tests/edit/run.ps1
-option(FASTMD_TESTS "Build the edit-mode unit tests" ON)
+option(FASTMD_TESTS "Build the reader and edit-mode unit tests" ON)
 if(FASTMD_TESTS)
+    add_executable(fastmd-reader-tests tests/reader_tests.cpp src/staged_read.cpp third_party/winzero/blocks.cpp
+        src/parse.cpp src/html.cpp src/highlight.cpp src/util.cpp src/theme.cpp third_party/md4c/md4c.c)
+    target_include_directories(fastmd-reader-tests PRIVATE ${CMAKE_BINARY_DIR}/generated src third_party/winzero/include)
+    target_compile_definitions(fastmd-reader-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+        _CRT_SECURE_NO_WARNINGS MD4C_USE_UTF16 FASTMD_NO_APP)
+    target_compile_options(fastmd-reader-tests PRIVATE /utf-8 /W3 /permissive- /Zc:__cplusplus /EHsc
+        $<$<CONFIG:Release>:/O2 /Oi /DNDEBUG> $<$<BOOL:${FASTMD_ASAN}>:/fsanitize=address>)
+    target_link_options(fastmd-reader-tests PRIVATE /INCREMENTAL:NO)
+    target_link_libraries(fastmd-reader-tests PRIVATE user32 advapi32 shlwapi dwmapi)
     add_executable(fastmd-edit-tests tests/edit/edit_tests.cpp src/editcore.cpp src/editops.cpp src/editfile.cpp src/parse.cpp src/html.cpp src/htmlpaste.cpp
         src/highlight.cpp src/util.cpp src/theme.cpp third_party/md4c/md4c.c)
     target_include_directories(fastmd-edit-tests PRIVATE ${CMAKE_BINARY_DIR}/generated src)

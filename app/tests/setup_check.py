@@ -14,7 +14,8 @@ import winreg
 
 HERE = pathlib.Path(__file__).resolve().parent
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FastMD"
-PAYLOAD = ["FastMD.exe", "fastmd-svg.dll", "fastmd-tex.dll", "fastmd-mermaid.dll", "LICENSE.txt",
+PAYLOAD = ["FastMD.exe", "fastmd-svg.dll", "fastmd-tex.dll", "fastmd-mermaid.dll", "fastmd-preview.dll",
+           "LICENSE.txt", "THIRD-PARTY-WinZero.txt",
            "THIRD-PARTY-md4c.txt", "THIRD-PARTY-lunasvg.txt", "THIRD-PARTY-plutovg.txt", "THIRD-PARTY-ratex.txt",
            "THIRD-PARTY-katex-fonts.txt", "THIRD-PARTY-mermaid-rs-renderer.txt", "FastMD-Setup.exe"]
 ok_all = True
@@ -69,8 +70,10 @@ def main():
     time.sleep(1.0)
     missing = [n for n in PAYLOAD if not (target / n).exists()]
     check("5.4 every file is in place", not missing, ", ".join(missing) or str(target))
-    check("5.4 the program is the one that was built",
-          (target / "FastMD.exe").stat().st_size == (pathlib.Path(args.build) / "FastMD.exe").stat().st_size)
+    for name in PAYLOAD:
+        if name.endswith((".dll", ".exe")):
+            check(f"5.4 installed {name} matches the build byte for byte",
+                  (target / name).is_file() and (target / name).read_bytes() == (pathlib.Path(args.build) / name).read_bytes())
     check("5.4 a shortcut is in the Start menu", shortcut.exists(), str(shortcut))
     check("5.4 it shows up in Apps with a way to remove it",
           reg_value("DisplayName") == "FastMD" and reg_value("UninstallString", ) and

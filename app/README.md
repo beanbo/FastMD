@@ -2,6 +2,8 @@
 
 English · [Русский](README.ru.md)
 
+The [1.5.0 release candidate](../docs/RELEASE-1.5.0.md#english) includes a vendored WinZero 1.2.0 block reader. The normal build uses MSVC and C++20. Use `-Cpp23` or `-Compiler Clang -LlvmBin <directory>` with `build.ps1` for separate comparison builds.
+
 **65.5 ms** from launch to the first rendered frame for a 53 KB document in FastMD 1.4.3. The empty Win32 window measured 61.6 ms in the same interleaved run. For a 3.7 MB document, the medians were 67.8 and 64.0 ms. [Reference PC measurements](../bench/results/guard-v1.4.3.json)
 For comparison: Void opens its window in 1.4 s, VS Code in 1.1 s, Typora in 1.7 s (the details are in [../REPORT.md](../REPORT.md)).
 

@@ -4,6 +4,16 @@
 
 Format: [version] — date — what changed. Plans are in [docs/PLAN.md](docs/PLAN.en.md).
 
+## [1.5.0] — release candidate
+
+- FastMD paints the prepared page during window activation. IME input remains enabled by default.
+- For eligible local files of at least 1 MiB, the reader starts with 128 KiB and loads the rest in the background. Editing, source view and saving wait for the full file.
+- Faster x64 search. Switching documents cancels obsolete reads and parses. Visible pictures get priority when resizing.
+- The updater checks SHA-256 and compares the written bytes to the verified download. An interrupted download preserves the previous installer.
+- Fixed incremental builds with localized MSVC when headers change.
+
+[Details and measurements](docs/RELEASE-1.5.0.md#english)
+
 ## [1.4.3] — 11.12.2026
 
 - **Pictures from the clipboard.** Ctrl+V in edit mode pastes a screenshot or an image copied in a browser: it is saved as `images/image-<date>-<time>.png` beside the document, and the text gets a link to the file. Before, FastMD only asked for the file to be dropped.
