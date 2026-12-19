@@ -4,14 +4,18 @@
 //   runtime : OpenDocument / Reload / history on the UI thread (big files: prefix parse first, full parse in background).
 //   after the first frame of a document: exact heights on worker threads, WIC image decoding, file watcher.
 #include "app.h"
+#include "staged_read.h"
 #include "net.h"
 #include "formulas.h"
 #include "svg.h"
 #include <shlobj.h>
 #include <wincodec.h>
+#include <unordered_set>
+#include <string_view>
 
 // documents above this size get a prefix parse for the first screen (the full parse runs concurrently)
-static const size_t kPrefixThreshold = 256 * 1024, kPrefixChars = 48 * 1024;
+static const size_t kPrefixThreshold = 256 * 1024;
+static void CancelFullParse();
 
 // Closes the handles of workers that have finished, so a long session does not pile them up (the caller holds the lock).
 static void DropFinishedWorkers() {
@@ -36,8 +40,8 @@ HANDLE Spawn(LPTHREAD_START_ROUTINE fn, void* arg, int prio, SIZE_T stack, Worke
 }
 
 void JoinWorkers() {
+    CancelFullParse();
     g.gen++;      // measure threads check the layout generation and stop early
-    g.docGen++;   // a full parse checks the document generation (a re-layout must not stop it)
     g.loadGen++;  // the picture worker skips what was queued for this document; its current job's result is dropped
     AcquireSRWLockExclusive(&g.workersLock);
     std::vector<Worker> ws;
@@ -45,7 +49,6 @@ void JoinWorkers() {
     ReleaseSRWLockExclusive(&g.workersLock);
     for (const Worker& w : ws) { WaitForSingleObject(w.h, INFINITE); CloseHandle(w.h); }
     g.jobsPending = 0;
-    if (Doc* d = g.fullDoc.exchange(nullptr)) delete d;
     g.fullPending = false;
     g.renders.clear();  // a load renders everything anew (as it always did): the files may have changed meanwhile
 }
@@ -55,10 +58,9 @@ void JoinWorkers() {
 // the updater nothing of the document (EDIT-MODE.md §5.1). The generations are bumped first, so a measure job in the
 // middle of a big chunk gives up at its next block instead of finishing it.
 void JoinDocReaders() {
-    // the full parse reads g.src: edit mode is refused while it runs, so there is none to wait for here
+    // A background parse owns its source. Edit mode starts only after publication.
     if (g.fullPending) DebugLog("JoinDocReaders while the full parse is pending");
     g.gen++;
-    g.docGen++;
     std::vector<HANDLE> measure;
     AcquireSRWLockExclusive(&g.workersLock);
     DropFinishedWorkers();
@@ -108,20 +110,95 @@ std::wstring WindowTitle() {
 }
 
 // ------------------------------------------------------------------------------------------------ parse
-static DWORD WINAPI FullParseThread(void* p) {
-    uint32_t myGen = (uint32_t)(uintptr_t)p;
-    if (DWORD ms = TestSlowMs().fullparse) Sleep(ms);
-    Doc* d = new Doc();
-    d->baseDir = g.doc.baseDir;
-    ParseMarkdown(*d, g.src.data(), g.src.size());
-    if (g.docGen != myGen) { delete d; return 0; }
-    DebugLog("parsed_full");
-    delete g.fullDoc.exchange(d);
-    if (g.hwnd) PostMessageW(g.hwnd, WM_APP_FULLDOC, 0, 0);
-    return 0;
+namespace {
+// A worker never borrows the window's source or model. The window owns the current request;
+// at most one parse runs and one (the newest) can wait behind it.
+struct FullParse {
+    std::unique_ptr<wz::BlockReader> reader;
+    std::wstring source;
+    Doc model;
+    TextEncoding encoding{};
+    std::stop_source stop;
+    std::atomic<bool> done{false};
+    staged::Status status = staged::Status::Failed;
+    HWND window = nullptr;
+    UINT acp = 0;
+};
+std::shared_ptr<FullParse> currentParse;  // startup thread until WaitReady, then UI only
+SRWLOCK parseLock = SRWLOCK_INIT;
+std::shared_ptr<FullParse> queuedParse;
+bool parserRunning = false;
+
+void ParseFull(FullParse& job) {
+    auto token = job.stop.get_token();
+    if (DWORD ms = TestSlowMs().fullparse) {
+        while (ms && !token.stop_requested()) {
+            auto step = std::min<DWORD>(ms, 10);
+            Sleep(step);
+            ms -= step;
+        }
+    }
+    if (token.stop_requested()) return;
+    if (job.reader) {
+        job.status = staged::ReadAll(*job.reader, token, job.acp, job.source, job.encoding);
+        if (job.status != staged::Status::Complete) return;
+    }
+    if (token.stop_requested()) return;
+    ParseOptions options;
+    options.stop = &token;
+    job.status = ParseMarkdown(job.model, job.source.data(), job.source.size(), &options) ?
+                 staged::Status::Complete : staged::Status::Failed;
 }
 
-// read + parse g.path into g.doc (g.src kept for a background full parse)
+DWORD WINAPI FullParseThread(void*) {
+    for (;;) {
+        AcquireSRWLockExclusive(&parseLock);
+        auto job = std::move(queuedParse);
+        if (!job) parserRunning = false;
+        ReleaseSRWLockExclusive(&parseLock);
+        if (!job) return 0;
+        try { ParseFull(*job); }
+        catch (...) { job->status = staged::Status::Failed; }
+        if (job->stop.stop_requested()) continue;
+        job->done.store(true, std::memory_order_release);
+        PostMessageW(job->window, WM_APP_FULLDOC, 0, 0);
+    }
+}
+
+void StartFullParse() {
+    currentParse->window = g.hwnd;
+    currentParse->acp = AnsiCodePage();
+    SetTimer(g.hwnd, TIMER_FULLDOC, 250, nullptr);  // backup if posting fails or a modal loop defers the swap
+    AcquireSRWLockExclusive(&parseLock);
+    queuedParse = currentParse;
+    const bool start = !parserRunning;
+    parserRunning = true;
+    ReleaseSRWLockExclusive(&parseLock);
+    if (!start) return;
+    const bool simulateFailure = EditTestHooks() && GetEnvironmentVariableW(L"FASTMD_TEST_NO_PARSE_THREAD", nullptr, 0);
+    HANDLE h = simulateFailure ? nullptr : CreateThread(nullptr, 0, FullParseThread, nullptr, 0, nullptr);
+    if (h) CloseHandle(h);
+    else FullParseThread(nullptr);  // no permanently pending prefix when thread creation fails
+}
+}  // namespace
+
+static void CancelFullParse() {
+    if (!currentParse) return;
+    KillTimer(g.hwnd, TIMER_FULLDOC);
+    currentParse->stop.request_stop();
+    AcquireSRWLockExclusive(&parseLock);
+    auto retired = std::move(queuedParse);
+    ReleaseSRWLockExclusive(&parseLock);
+    currentParse.reset();
+}
+
+static void SetEncoding(TextEncoding enc) {
+    static const char* kBom[] = {"", "", "\xFF\xFE", "\xEF\xBB\xBF", "", "\xEF\xBB\xBF\xFF\xFE"};
+    g.disk.cp = enc.cp;
+    g.disk.header = enc.header < std::size(kBom) ? kBom[enc.header] : "";
+}
+
+// Large UTF-8 files can present the same prefix before the rest is read.
 static void LoadSource(bool startup) {
     uint64_t tRead = 0;
     g.src.clear();
@@ -131,7 +208,15 @@ static void LoadSource(bool startup) {
     // then; the load keeps what it learns for free: the encoding, the identity and the stamp, from the one handle.
     g.disk = DiskState();
     DiskBytes info;
-    if (!ReadFileUtf16(g.path.c_str(), g.src, &tRead, &g.fileTime, &info)) {
+    auto prefix = staged::TryPrefix(g.path);
+    g.stagedRead = !!prefix.reader;
+    if (g.stagedRead) {
+        g.src = std::move(prefix.text);
+        info = prefix.stamp;
+        g.fileTime = info.mtime;
+        tRead = NowTicks();
+    }
+    if (!g.stagedRead && !ReadFileUtf16(g.path.c_str(), g.src, &tRead, &g.fileTime, &info)) {
         g.loadFailed = true;
         g.src = std::wstring(L"# ") + Tr(S_LOAD_FAILED) + L"\n\n`" + g.path + L"`\n";
         tRead = NowTicks();
@@ -142,10 +227,8 @@ static void LoadSource(bool startup) {
             g.fileSize = 0;
         }
     } else {
-        static const char* kBom[] = {"", "", "\xFF\xFE", "\xEF\xBB\xBF", "", "\xEF\xBB\xBF\xFF\xFE"};
         g.fileSize = info.size;
-        g.disk.cp = info.enc.cp;
-        g.disk.header = info.enc.header < std::size(kBom) ? kBom[info.enc.header] : "";
+        SetEncoding(info.enc);
         g.disk.volume = info.volume;
         g.disk.index = info.index;
         g.disk.mtime = info.mtime;
@@ -156,12 +239,20 @@ static void LoadSource(bool startup) {
     if (startup) MarkAt("file_read", tRead);
     g.doc = Doc();
     g.doc.baseDir = DirOf(g.path);
-    size_t cut = g.src.size() > kPrefixThreshold ? FindPrefixCut(g.src.data(), g.src.size(), kPrefixChars) : g.src.size();
-    if (cut < g.src.size()) {
-        // big file: the first screen comes from a prefix that ends at a top-level heading (identical blocks); the
-        // full model replaces it right after the first frame
+    size_t cut = !g.stagedRead && g.src.size() > kPrefixThreshold ?
+        FindPrefixCut(g.src.data(), g.src.size(), staged::FirstChars) : g.src.size();
+    if (g.stagedRead || cut < g.src.size()) {
+        auto job = std::make_shared<FullParse>();
+        job->model.baseDir = g.doc.baseDir;
+        job->reader = std::move(prefix.reader);
+        job->encoding = info.enc;
+        if (!job->reader) {
+            job->source = std::move(g.src);
+            g.src.assign(job->source, 0, cut);
+        }
+        currentParse = std::move(job);
         g.fullPending = true;
-        Spawn(FullParseThread, (void*)(uintptr_t)(uint32_t)g.docGen, THREAD_PRIORITY_NORMAL, 0, WK_FULLPARSE);
+        if (startup && g.stagedRead) Mark("staged_prefix");
         ParseMarkdown(g.doc, g.src.data(), cut);
         if (startup) Mark("parsed_prefix");
     } else {
@@ -301,6 +392,7 @@ void NewDocument() {
     static uint64_t untitledSerial = NowTicks();
     g.path.clear();
     g.untitled = true;
+    g.stagedRead = false;
     g.src.clear();
     g.loadFailed = false;
     g.fullPending = false;
@@ -684,7 +776,13 @@ static DWORD WINAPI PictureWorker(void*) {
         const ImageJob& job = todo[next++];
         if (job.loadGen != g.loadGen) continue;  // queued for a document that is not open any more
         g.rendersStarted++;
-        if (DWORD ms = TestSlowMs().images) Sleep(ms);
+        DWORD ms = TestSlowMs().images;
+        while (ms && !g.closing && job.loadGen == g.loadGen) {
+            DWORD step = std::min<DWORD>(ms, 10);
+            Sleep(step);
+            ms -= step;
+        }
+        if (g.closing || job.loadGen != g.loadGen) continue;
         if (!batch) {
             batch = new std::vector<RenderResult>();
             batchStart = GetTickCount64();
@@ -896,6 +994,17 @@ void CarryRenders(const Doc& oldD, Doc& nd, uint32_t editBeg, uint32_t oldEnd, u
     }
 }
 
+// Only walk blocks intersecting the viewport. In particular do not scan the document on every paint.
+template<typename F>
+static void VisiblePictures(F visit) {
+    if (g.sourceView || g.Y.size() < g.doc.blocks.size() || g.H.size() < g.doc.blocks.size()) return;
+    const float bottom = g.scrollY + ViewH();
+    for (size_t i = FirstVisible(g.scrollY); i < g.doc.blocks.size() && g.Y[i] < bottom; ++i) {
+        const auto& block = g.doc.blocks[i];
+        if (block.kind == BK_IMAGE && block.aux < g.doc.images.size()) visit(block.aux);
+    }
+}
+
 void StartImages() {
     if (g.doc.images.empty() || g.closing) return;
     const uint64_t shownFrom = g_useTick + 1;
@@ -924,6 +1033,12 @@ void StartImages() {
         }
         it->second.lastUse = ++g_useTick;
         if (ShowEntry(im, it->second, keys[i], im.renderFailed)) changed[i] = any = true;
+    }
+    if (jobs.size() > 1) {
+        std::unordered_set<std::wstring_view> visible;
+        VisiblePictures([&](size_t i) { visible.insert(keys[i]); });
+        if (!visible.empty())
+            std::stable_partition(jobs.begin(), jobs.end(), [&](const ImageJob& j) { return visible.contains(j.key); });
     }
     if (!jobs.empty()) QueueImageJobs(jobs);
     if (any) RefreshImageBlocks(changed);
@@ -1043,7 +1158,7 @@ void LoadRemoteImages() {  // "ask": the reader said yes for this document
 static const size_t kScaledBudget = 48u << 20;  // bytes of display-size copies kept outside the viewport
 
 namespace {
-struct ScaleJob { std::wstring key; std::shared_ptr<const Pixels> pix; int w, h; };
+struct ScaleJob { std::wstring key; std::shared_ptr<const Pixels> pix; int w, h; uint32_t generation, layout; };
 }  // namespace
 
 static DWORD WINAPI ScaleThread(void* p) {
@@ -1051,10 +1166,18 @@ static DWORD WINAPI ScaleThread(void* p) {
     HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IWICImagingFactory* wic = nullptr;
     CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
+    const uint32_t generation = jobs->front().generation;
+    const uint32_t layout = jobs->front().layout;
+    auto stale = [&] { return g.closing || generation != g.loadGen || layout != g.gen; };
     auto* out = new std::vector<ScaledImage>();
     for (ScaleJob& j : *jobs) {
-        if (g.closing) break;
-        if (DWORD ms = TestSlowMs().scale) Sleep(ms);
+        DWORD ms = TestSlowMs().scale;
+        while (ms && !stale()) {
+            auto step = std::min<DWORD>(ms, 10);
+            Sleep(step);
+            ms -= step;
+        }
+        if (stale()) break;
         const Pixels& im = *j.pix;
         std::vector<uint32_t> px;
         bool ok = false;
@@ -1078,20 +1201,24 @@ static DWORD WINAPI ScaleThread(void* p) {
     SafeRelease(wic);
     if (SUCCEEDED(hrCo)) CoUninitialize();
     delete jobs;
-    // always handed back, even after stopping early: that is how the UI thread learns that no scaler runs any more
-    if (g.closing || !g.hwnd || !PostMessageW(g.hwnd, WM_APP_SCALED, 0, (LPARAM)out)) delete out;
+    // Even an empty batch wakes the current document so it can schedule the new layout.
+    if (g.closing || generation != g.loadGen || !g.hwnd || !PostMessageW(g.hwnd, WM_APP_SCALED, generation, (LPARAM)out)) delete out;
     return 0;
 }
 
 void ScheduleImageScaling() {
-    if (g.scalingImages || g.firstFrame || !g.hwnd || g.closing) return;
+    if (g.scalingImages || g.firstFrame || g.sourceView || !g.hwnd || g.closing) return;
     std::vector<ScaleJob>* jobs = nullptr;
     bool shared = false;
-    for (Image& im : g.doc.images) {
+    // Bound the queue itself, including duplicate checks and the pixel references it keeps alive.
+    constexpr size_t batch = 4;
+    auto queue = [&](size_t i) {
+        if (jobs && jobs->size() == batch) return;
+        Image& im = g.doc.images[i];
         const Pixels* p = im.pix.get();
         int w = im.wantW, h = im.wantH;
-        if (im.state != RS_OK || !p || w <= 0 || h <= 0 || (w == p->pxW && h == p->pxH)) continue;
-        if (im.sc && im.sc->serial == p->serial && im.sc->w == w && im.sc->h == h) continue;
+        if (im.state != RS_OK || !p || w <= 0 || h <= 0 || (w == p->pxW && h == p->pxH)) return;
+        if (im.sc && im.sc->serial == p->serial && im.sc->w == w && im.sc->h == h) return;
         // the same picture elsewhere in the document may have been given that copy already
         auto it = g.renders.find(im.pxFor);
         if (it != g.renders.end()) {
@@ -1099,14 +1226,16 @@ void ScheduleImageScaling() {
             if (s && s->serial == p->serial && s->w == w && s->h == h) {
                 im.sc = it->second.sc;
                 shared = true;
-                continue;
+                return;
             }
         }
         if (!jobs) jobs = new std::vector<ScaleJob>();
-        bool queued = false;
-        for (const ScaleJob& j : *jobs) queued |= j.pix.get() == p && j.w == w && j.h == h;
-        if (!queued) jobs->push_back(ScaleJob{im.pxFor, im.pix, w, h});
-    }
+        for (const ScaleJob& j : *jobs)
+            if (j.pix.get() == p && j.w == w && j.h == h) return;
+        jobs->push_back(ScaleJob{im.pxFor, im.pix, w, h, g.loadGen.load(), g.gen.load()});
+    };
+    VisiblePictures(queue);
+    for (size_t i = 0; i < g.doc.images.size() && (!jobs || jobs->size() < batch); ++i) queue(i);
     if (shared) {
         g.pixelSerial++;
         Invalidate();
@@ -1143,7 +1272,8 @@ static void TrimScaledImages() {
     }
 }
 
-void OnScaledImages(std::vector<ScaledImage>* list) {
+void OnScaledImages(std::vector<ScaledImage>* list, uint32_t generation) {
+    if (generation != g.loadGen) { delete list; return; }
     g.scalingImages = false;  // always: a scaler posts even when it stopped early, so the flag can never stick
     if (!list) return;
     if (!g.closing) {
@@ -1175,20 +1305,38 @@ void OnScaledImages(std::vector<ScaledImage>* list) {
 
 // ------------------------------------------------------------------------------------------------ after first frame
 void OnFullDoc() {
-    Doc* d = g.fullDoc.exchange(nullptr);
-    if (!d || g.closing) { delete d; return; }
-    static Doc* nd;
-    nd = d;
+    if (!currentParse || g.closing || g.firstFrame || g.editModal > 0 ||
+        !currentParse->done.load(std::memory_order_acquire)) return;
+    KillTimer(g.hwnd, TIMER_FULLDOC);
+    // The notification may have waited in a menu loop. Recheck the file at publication, even for
+    // a same-size replacement whose timestamp matches the one observed by the directory watcher.
+    if (currentParse->reader && !currentParse->reader->Current()) currentParse->status = staged::Status::Changed;
+    if (currentParse->status != staged::Status::Complete) {
+        auto status = currentParse->status;
+        currentParse.reset();
+        g.fullPending = false;
+        g.loadFailed = true;  // a provisional source can never be used for a save
+        if (status == staged::Status::Changed) ReloadDocument();
+        else ShowToast(Tr(S_LOAD_FAILED), 4000);
+        return;
+    }
+    Mark("parsed_full");
     WithAnchor([] {
+        const auto anchor = FirstVisible(g.scrollY);
         ClearLayoutCache();
-        g.doc = std::move(*nd);
+        SetEncoding(currentParse->encoding);
+        g.src = std::move(currentParse->source);
+        g.doc = std::move(currentParse->model);
         UpdateColumns();  // headings may appear only now (outline docking)
         InitGeometry();
+        // A height estimate shorter than the old offset would put the next paragraph at the top.
+        if (g.scrollY > 0 && anchor < g.doc.blocks.size()) EnsureLayout(anchor);
         RecomputeY();
     });
-    delete d;
+    currentParse.reset();
     g.docSerial++;
     g.fullPending = false;
+    EditAfterOpen();
     g.lowerText.clear();
     if (g.findOpen && !g.findQuery.empty()) FindUpdate(true);
     OnFullDocRestore();
@@ -1208,11 +1356,11 @@ void StartBackgroundWork() {
         g_rereadMs = 0;
         SetTimer(g.hwnd, TIMER_RELOAD, 250, nullptr);
     }
-    EditAfterOpen();  // a save of this file was interrupted: the recovery strip (a directory listing, after the frame)
-    if (g.fullPending) {  // the full model is (or will be) posted; measure/images start after the swap
-        if (g.fullDoc.load()) PostMessageW(g.hwnd, WM_APP_FULLDOC, 0, 0);
+    if (g.fullPending) {
+        StartFullParse();
         return;
     }
+    EditAfterOpen();  // recovery must compare the complete source
     StartMeasure();
     StartImages();
 }
@@ -1316,6 +1464,10 @@ void OnFileChanged() {
     bool there = GetFileStamp(g.path.c_str(), &t, &size);
     if (!g.loadFailed && there && size == g.fileSize && CompareFileTime(&t, &g.fileTime) == 0) {
         g_rereadMs = 0;
+        return;
+    }
+    if (g.fullPending) {
+        ReloadDocument();  // never compare an external write against a partial source
         return;
     }
     if (g.loadFailed) {  // the error document: reloaded once the file can be read

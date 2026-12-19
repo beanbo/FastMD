@@ -1,6 +1,9 @@
 // Bench protocol hooks, trace log, string and file helpers.
 #include "doc.h"
 #include "bench_protocol.h"
+#if defined(FASTMD_REQUIRE_CXX23)
+static_assert(_MSVC_LANG >= 202302L && __cpp_lib_string_resize_and_overwrite >= 202110L);
+#endif
 #include <cstdarg>
 #include <cstdio>
 
@@ -150,8 +153,14 @@ void DecodeTextCp(const char* p, int len, UINT acp, std::wstring& out, TextEncod
     UINT cp = CP_UTF8;
     DWORD flags = MB_ERR_INVALID_CHARS;
     if (wn == 0 && len > 0) { cp = acp ? acp : AnsiCodePage(); flags = 0; wn = MultiByteToWideChar(cp, 0, p, len, nullptr, 0); }
+#if defined(__cpp_lib_string_resize_and_overwrite)
+    out.resize_and_overwrite(wn, [&](wchar_t* dest, size_t) noexcept {
+        return wn ? MultiByteToWideChar(cp, flags, p, len, dest, wn) : 0;
+    });
+#else
     out.resize(wn);
     out.resize(MultiByteToWideChar(cp, flags, p, len, out.data(), wn));
+#endif
     if (enc) *enc = TextEncoding{header, cp};
 }
 
@@ -178,7 +187,7 @@ bool ReadFileUtf16(const wchar_t* path, std::wstring& out, uint64_t* ticksRead, 
     char* buf = (char*)VirtualAlloc(nullptr, n + 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     BOOL ok = buf && ReadFile(f, buf, n, &got, nullptr);
     CloseHandle(f);
-    if (!ok) { if (buf) VirtualFree(buf, 0, MEM_RELEASE); return false; }
+    if (!ok || got != n) { if (buf) VirtualFree(buf, 0, MEM_RELEASE); return false; }
     if (ticksRead) *ticksRead = NowTicks();
     DecodeText(buf, (int)got, out, info ? &info->enc : nullptr);
     VirtualFree(buf, 0, MEM_RELEASE);

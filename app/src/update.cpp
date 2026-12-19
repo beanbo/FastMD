@@ -15,6 +15,7 @@
 #include "app.h"
 
 #include "net.h"
+#include "update_file.h"
 #include "version.h"
 
 #include <memory>
@@ -43,8 +44,9 @@ struct CheckResult {
 Found g_found;              // UI thread only: the newer release, from a check or from the registry
 UpdateStatus g_status = US_IDLE;
 bool g_loaded = false;      // the remembered version has been read from the registry
-std::wstring g_downloaded;  // the verified installer, waiting to be run
-bool g_testOnly = false;    // UI test: download and check the hash, but never run what came down
+struct DownloadRequest { Found release; bool testOnly; };
+std::unique_ptr<update_file::Installer> g_downloaded;
+std::atomic<update_file::Installer*> g_completed{nullptr};
 
 // The address can be pointed elsewhere for a test (the UI test serves a release of its own from the loopback);
 // nothing else in the program reads this variable.
@@ -94,11 +96,12 @@ bool Newer(const std::wstring& a, const char* b) {
 
 // The updater's threads are not document workers: opening another document must never wait for a download or an
 // installer (JoinWorkers waits for everything Spawn started), so they run detached and only ever post messages.
-void Detached(LPTHREAD_START_ROUTINE fn, void* arg, SIZE_T stack) {
+bool Detached(LPTHREAD_START_ROUTINE fn, void* arg, SIZE_T stack) {
     HANDLE th = CreateThread(nullptr, stack, fn, arg, 0, nullptr);
-    if (!th) return;
+    if (!th) return false;
     SetThreadPriority(th, THREAD_PRIORITY_BELOW_NORMAL);
     CloseHandle(th);
+    return true;
 }
 
 void Post(WPARAM what, LPARAM lp = 0) {
@@ -151,34 +154,30 @@ DWORD WINAPI CheckThread(void* arg) {
 }
 
 DWORD WINAPI DownloadThread(void* arg) {
-    Found* f = (Found*)arg;
-    std::vector<uint8_t> exe, sha;
-    bool ok = HttpGet(f->url, exe, 80u << 20, false) && exe.size() >= 4096;
-    std::string want;
-    if (ok && !f->shaUrl.empty() && HttpGet(f->shaUrl, sha, 4096, false)) {
-        std::string text((const char*)sha.data(), sha.size());
-        for (char& c : text) c = (char)tolower((unsigned char)c);
-        size_t i = text.find_first_not_of(" \t\r\n");
-        if (i != std::string::npos && text.size() - i >= 64) want = text.substr(i, 64);
-    }
-    delete f;
-    // no hash, or not the file the release promised: stop
-    if (!ok || want.empty() || want != Sha256Hex(exe.data(), exe.size())) {
-        Post(UM_DOWNLOAD_FAILED);
-        return 0;
-    }
-    std::wstring dir = DataDir() + L"update";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    std::wstring path = dir + L"\\FastMD-Setup.exe";
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) {
-        Post(UM_DOWNLOAD_FAILED);
-        return 0;
-    }
-    DWORD wrote = 0;
-    ok = WriteFile(h, exe.data(), (DWORD)exe.size(), &wrote, nullptr) && wrote == exe.size();
-    CloseHandle(h);
-    Post(ok ? (g_testOnly ? UM_TEST_FETCHED : UM_DOWNLOADED) : UM_DOWNLOAD_FAILED);
+    std::unique_ptr<DownloadRequest> request(static_cast<DownloadRequest*>(arg));
+    const auto& f = request->release;
+    std::unique_ptr<update_file::Installer> ready;
+    try {
+        std::vector<uint8_t> exe, sha;
+        if (!f.shaUrl.empty() && HttpGet(f.url, exe, 80u << 20, false) && exe.size() >= 4096 &&
+            !g.closing && HttpGet(f.shaUrl, sha, 4096, false) && !sha.empty()) {
+            std::string text((const char*)sha.data(), sha.size());
+            size_t i = text.find_first_not_of(" \t\r\n");
+            if (i != text.npos && text.size() - i >= 64 && (text.size() == i + 64 || isspace((unsigned char)text[i + 64]))) {
+                std::string want = text.substr(i, 64);
+                for (char& c : want) c = (char)tolower((unsigned char)c);
+                const auto dir = DataDir();
+                if (!dir.empty() && want == Sha256Hex(exe.data(), exe.size()))
+                    ready = update_file::Commit(dir + L"update", exe, request->testOnly, g.closing);
+            }
+        }
+    } catch (...) { ready.reset(); }
+    if (g.closing) return 0;
+    if (!ready) { Post(UM_DOWNLOAD_FAILED); return 0; }
+    // A window message is only a wake-up. The worker supplies both the path and the test-only decision.
+    auto message = ready->testOnly ? UM_TEST_FETCHED : UM_DOWNLOADED;
+    delete g_completed.exchange(ready.release());
+    if (!PostMessageW(g.hwnd, WM_APP_UPDATE, message, 0)) delete g_completed.exchange(nullptr);
     return 0;
 }
 
@@ -217,22 +216,33 @@ void Changed() {  // the gear's dot and the settings' button follow the state
 void StartCheck(bool manual) {
     g_status = US_CHECKING;
     SetLastUpdateCheck(NowTicks());  // taken before asking: other windows opened meanwhile do not ask again
-    Detached(CheckThread, new CheckResult{false, manual, {}}, 128 * 1024);
+    auto* check = new CheckResult{false, manual, {}};
+    if (!Detached(CheckThread, check, 128 * 1024)) {
+        delete check;
+        g_status = US_CHECK_FAILED;
+        SetLastUpdateCheck(NowTicks() - kDay + kRetry);
+    }
     Changed();
 }
 
-void StartDownload() {
+void StartDownload(bool testOnly = false) {
+    g_downloaded.reset();
     g_status = US_DOWNLOADING;
-    Detached(DownloadThread, new Found(g_found), 256 * 1024);
+    auto* request = new DownloadRequest{g_found, testOnly};
+    if (!Detached(DownloadThread, request, 256 * 1024)) {
+        delete request;
+        g_status = US_DOWNLOAD_FAILED;
+    }
     Changed();
 }
 
 void RunInstaller() {
+    if (!g_downloaded || g_downloaded->testOnly) return;
     SHELLEXECUTEINFOW sei{sizeof(sei)};
     sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
     sei.hwnd = g.hwnd;
     sei.lpVerb = L"open";
-    sei.lpFile = g_downloaded.c_str();
+    sei.lpFile = g_downloaded->path.c_str();
     sei.lpParameters = L"/S";
     sei.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&sei) || !sei.hProcess) {
@@ -241,9 +251,13 @@ void RunInstaller() {
         Changed();
         return;
     }
+    g_downloaded.reset();  // the installer owns its open image now, release the download lock
     g_status = US_INSTALLING;
     ShowToast(Tr(S_UPDATE_INSTALLING), 3000);
-    Detached(InstallWaitThread, sei.hProcess, 64 * 1024);
+    if (!Detached(InstallWaitThread, sei.hProcess, 64 * 1024)) {
+        CloseHandle(sei.hProcess);
+        g_status = US_DOWNLOAD_FAILED;
+    }
     Changed();
 }
 }  // namespace
@@ -284,16 +298,16 @@ void UpdateInstall(bool ask) {
         UpdateRestart();
         return;
     }
-    if (!g_downloaded.empty()) {  // already here and checked: just run it
-        RunInstaller();
-        return;
-    }
     if (ask) {
         wchar_t msg[1024];
         swprintf_s(msg, Tr(S_UPDATE_CONFIRM), g_found.version.c_str(), FASTMD_VERSION_WSTR);
         HWND owner = SettingsHwnd() ? SettingsHwnd() : g.hwnd;
         ModalScope modal;
         if (MessageBoxW(owner, msg, L"FastMD", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    }
+    if (g_downloaded && !g_downloaded->testOnly) {  // retry the same verified release after a launch error
+        RunInstaller();
+        return;
     }
     ShowToast(Tr(S_UPDATE_DOWNLOADING), 4000);
     StartDownload();
@@ -347,12 +361,14 @@ void OnUpdateMessage(WPARAM what, LPARAM lp) {
         } else if (r->found.version.empty()) {
             SaveFoundUpdate(L"", L"", L"");
             if (!busy) {
+                g_downloaded.reset();
                 g_found = Found{};
                 g_status = US_LATEST;
             }
             if (r->manual) ShowToast(Tr(S_UPDATE_LATEST), 2500);
         } else if (!busy) {
             bool fresh = r->found.version != g_found.version;
+            if (fresh || r->found.url != g_found.url || r->found.shaUrl != g_found.shaUrl) g_downloaded.reset();
             g_found = r->found;
             g_status = US_AVAILABLE;
             SaveFoundUpdate(g_found.version, g_found.url, g_found.shaUrl);
@@ -362,14 +378,17 @@ void OnUpdateMessage(WPARAM what, LPARAM lp) {
         break;
     }
     case UM_DOWNLOADED:
-        g_downloaded = DataDir() + L"update\\FastMD-Setup.exe";
-        RunInstaller();  // the installer that has just been verified
+    case UM_TEST_FETCHED: {
+        std::unique_ptr<update_file::Installer> file(g_completed.exchange(nullptr));
+        if (!file || g_status != US_DOWNLOADING) break;
+        g_downloaded = std::move(file);
+        if (!g_downloaded->testOnly) RunInstaller();
+        else {
+            g_status = US_AVAILABLE;
+            Changed();
+        }
         break;
-    case UM_TEST_FETCHED:
-        g_downloaded = DataDir() + L"update\\FastMD-Setup.exe";
-        g_status = US_AVAILABLE;
-        Changed();
-        break;
+    }
     case UM_DOWNLOAD_FAILED:
         g_status = US_DOWNLOAD_FAILED;
         ShowToast(Tr(S_UPDATE_FAILED), 3000);
@@ -378,7 +397,7 @@ void OnUpdateMessage(WPARAM what, LPARAM lp) {
     case UM_INSTALLED: {
         if (lp != 0) {  // the installer failed or was stopped
             g_status = US_DOWNLOAD_FAILED;
-            g_downloaded.clear();
+            g_downloaded.reset();
             ShowToast(Tr(S_UPDATE_INSTALL_FAILED), 4000);
             Changed();
             break;
@@ -401,11 +420,8 @@ void OnUpdateMessage(WPARAM what, LPARAM lp) {
 
 // automation only: fetch and verify the installer without running it (Q_UPDATE)
 void UpdateFetchForTest() {
-    if (g_found.url.empty()) return;
-    g_testOnly = true;
-    g_status = US_DOWNLOADING;
-    Detached(DownloadThread, new Found(g_found), 256 * 1024);
+    if (g_found.url.empty() || g_status == US_DOWNLOADING || g_status == US_INSTALLING) return;
+    StartDownload(true);
 }
 
-// automation only: is the verified installer on disk?
-bool UpdateFetched() { return !g_downloaded.empty(); }
+bool UpdateFetched() { return !!g_downloaded; }

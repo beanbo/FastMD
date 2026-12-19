@@ -25,6 +25,7 @@ foreach ($name in 'fastmd-svg.dll', 'fastmd-tex.dll', 'fastmd-mermaid.dll', 'fas
     Copy-Item (Join-Path $PSScriptRoot "build\Release\$name") $stage
 }
 Copy-Item (Join-Path $PSScriptRoot '..\LICENSE') (Join-Path $stage 'LICENSE.txt')
+Copy-Item (Join-Path $PSScriptRoot 'third_party\winzero\LICENSE') (Join-Path $stage 'THIRD-PARTY-WinZero.txt')
 Copy-Item (Join-Path $PSScriptRoot 'third_party\md4c\LICENSE.md') (Join-Path $stage 'THIRD-PARTY-md4c.txt')
 Copy-Item (Join-Path $PSScriptRoot 'third_party\lunasvg\LICENSE') (Join-Path $stage 'THIRD-PARTY-lunasvg.txt')
 Copy-Item (Join-Path $PSScriptRoot 'third_party\plutovg\LICENSE') (Join-Path $stage 'THIRD-PARTY-plutovg.txt')
@@ -54,6 +55,7 @@ formulas, fastmd-mermaid.dll for diagrams, fastmd-preview.dll for the Explorer p
 
 The exe is not code-signed yet: Windows SmartScreen may warn on the first run (More info -> Run anyway).
 License: MIT (LICENSE.txt). Source code: https://github.com/beanbo/FastMD/tree/v$ver
+WinZero 1.2.0 (block reader): MIT (THIRD-PARTY-WinZero.txt).
 md4c (Markdown parser): MIT (THIRD-PARTY-md4c.txt). Formulas: RaTeX, MIT, with KaTeX fonts under the
 SIL Open Font License. Diagrams: mermaid-rs-renderer, MIT. Pictures: lunasvg and plutovg, MIT.
 

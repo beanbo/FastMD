@@ -5,6 +5,7 @@
 #include "common.h"
 #include "theme.h"
 #include <memory>
+#include <stop_token>
 
 enum RunFlags : uint16_t {
     F_BOLD = 1, F_ITALIC = 2, F_CODE = 4, F_STRIKE = 8, F_LINK = 16, F_ICON = 32,
@@ -188,12 +189,12 @@ struct Doc {
 };
 
 // parse.cpp
-// Startup, the preview pane, the full parse of a big document and every reading-mode parse pass no options: no md4c
-// hooks, no map vectors, the same cost as ever. Edit mode asks for the map (§4.3).
+// Only edit mode asks for a source map (§4.3). The background reader can interrupt a parse between blocks.
 struct ParseOptions {
     bool wantMap = false;                                             // build Doc's map and install the md4c hooks
     const std::vector<uint32_t>* masks = nullptr;                     // offsets parsed as U+E000 (§6.9, Phase 2b)
     const std::vector<std::pair<uint32_t, uint32_t>>* raw = nullptr;  // source ranges built as raw-text leaves (§6.9)
+    const std::stop_token* stop = nullptr;
 };
 bool ParseMarkdown(Doc& d, const wchar_t* src, size_t n, const ParseOptions* opt = nullptr);  // md4c on UTF-16
 // Safe cut for a first-screen prefix parse: start of a top-level ATX heading preceded by a blank line, outside fenced

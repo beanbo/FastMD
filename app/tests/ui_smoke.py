@@ -69,9 +69,9 @@ Q.update({"EDITING": 42, "EDIT_DIRTY": 43, "EDIT_CARET_SRC": 44, "EDIT_ANCHOR_SR
           "RELAYOUT_ALL": 64, "FRAME_STATS": 65, "RENDERS": 66, "EDIT_STATS": 67, "EDIT_CARET_VISIBLE": 68,
           "EDIT_CARET_PHASE": 69, "EDIT_POPUP_STATE": 70, "EDIT_ATOM": 71, "EDIT_STRIP": 72, "EDIT_RAW": 73,
           "EDIT_BUBBLE": 74, "EDIT_COLLAPSE": 75, "TSF": 76})
-Q.update(SOURCE_VIEW=77, TABLE_COL_W=78, TABLE_DIVIDER=79, FONT_SET=80, UNTITLED=81)
+Q.update(SOURCE_VIEW=77, TABLE_COL_W=78, TABLE_DIVIDER=79, FONT_SET=80, UNTITLED=81, FULL_PENDING=82, STAGED_READ=83, SCALING_IMAGES=84)
 FP_NEXT, FP_CASE = 7, 3  # FindPart
-US_CHECKING, US_LATEST, US_AVAILABLE, US_CHECK_FAILED = 1, 2, 3, 7  # UpdateStatus
+US_CHECKING, US_LATEST, US_AVAILABLE, US_CHECK_FAILED, US_DOWNLOAD_FAILED = 1, 2, 3, 7, 8  # UpdateStatus
 ACCENT = (0x09, 0x69, 0xDA)  # P_ACCENT, light theme
 
 u32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
@@ -1308,6 +1308,8 @@ def test_update():
 
     class Handler(http.server.BaseHTTPRequestHandler):
         hits = 0
+        wrong_hash = False
+        interrupted = False
         tag = "v99.9.9"  # what /latest answers; "" = the server fails
 
         def do_GET(self):
@@ -1327,14 +1329,18 @@ def test_update():
             elif self.path.endswith("Setup.exe"):
                 body = payload
             elif self.path.endswith(".sha256"):
-                body = (digest + "  FastMD-Setup.exe\n").encode()
+                body = (("0" * 64 if Handler.wrong_hash else digest) + "  FastMD-Setup.exe\n").encode()
             else:
                 body = b"{}"
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if Handler.interrupted and self.path.endswith("Setup.exe"):
+                self.wfile.write(body[:len(body) // 2])
+                self.close_connection = True
+            else:
+                self.wfile.write(body)
 
         def log_message(self, *a):
             pass
@@ -1364,6 +1370,24 @@ def test_update():
             ok &= check("5.6 it lands in the profile, byte for byte",
                         got.exists() and got.read_bytes() == payload, str(got))
             ok &= check("5.6 one check, one installer, one hash", Handler.hits == 3, f"{Handler.hits}")
+            Handler.wrong_hash = True
+            q(hwnd, "UPDATE", 1)
+            rejected = wait_for(lambda: q(hwnd, "UPDATE", 3) == US_DOWNLOAD_FAILED, 6, 0.05)
+            ok &= check("5.6 bad checksum: no path issued and previous verified file intact",
+                        rejected and q(hwnd, "UPDATE", 2) == 0 and got.read_bytes() == payload and
+                        not list(got.parent.glob("*.part")))
+            Handler.wrong_hash = False
+            Handler.interrupted = True
+            before = Handler.hits
+            q(hwnd, "UPDATE", 1)
+            rejected = wait_for(lambda: Handler.hits > before and q(hwnd, "UPDATE", 3) == US_DOWNLOAD_FAILED, 10, 0.05)
+            ok &= check("5.6 interrupted download preserves the previous installer",
+                        rejected and q(hwnd, "UPDATE", 2) == 0 and got.read_bytes() == payload
+                        and not list(got.parent.glob("*.part")))
+            Handler.interrupted = False
+            q(hwnd, "UPDATE", 1)
+            ok &= check("5.6 a successful retry replaces the file, never starts a test payload",
+                        wait_for(lambda: q(hwnd, "UPDATE", 2) == 1, 6, 0.05) and got.read_bytes() == payload)
             ok &= check("5.6 the version found is remembered", reg_value("UpdateVersion") == "99.9.9",
                         str(reg_value("UpdateVersion")))
         finally:
@@ -1602,6 +1626,30 @@ def test_scroll_frames():
 
 
 # ------------------------------------------------------------------------------------------------ images at display size
+def test_scale_cancel():
+    """Switch documents while the display-size worker holds an old image."""
+    doc = OUT / "slow-image.md"
+    doc.write_text("# Zoom\n\n![diagram](img/diagram0.png)\n", encoding="utf-8")
+    ENV["FASTMD_TEST_SLOW"] = "scale:4000"
+    try:
+        proc, h = launch(doc, size="--size=520x700")
+        try:
+            active = wait_for(lambda: q(h, "SCALING_IMAGES"), 2, 0.02)
+            text = "# New page\n\nNo image here.\n"
+            doc.write_bytes(text.encode())
+            begin = time.monotonic()
+            cmd(h, "RELOAD", 0.01)
+            ready = wait_for(lambda: q(h, "SRC_HASH") == src_hash(text), 2, 0.025)
+            elapsed = time.monotonic() - begin
+            return check("scaling: document switch cancels an outstanding 4 s job",
+                         active and ready and elapsed < 2 and not q(h, "SCALING_IMAGES") and not q(h, "IMG_SCALED"),
+                         f"switch {elapsed:.3f}s")
+        finally:
+            close_and_wait(proc, h)
+    finally:
+        ENV.pop("FASTMD_TEST_SLOW", None)
+
+
 def test_image_scaling(doc):
     """a picture wider than its column is drawn from a copy made in the background at exactly that size"""
     ok = True
@@ -2697,6 +2745,221 @@ def test_edit_enter_leave():
     return ok
 
 
+def test_edit_staged_read():
+    """Only a complete current generation may become an editable document."""
+    ok = True
+    doc = OUT / "staged-switch.md"
+    original = (REPO / "bench" / "corpus" / "large.md").read_bytes()
+    doc.write_bytes(original)
+    proc, h = launch_edit(doc, {"FASTMD_TEST_SLOW": "fullparse:4000"})
+    try:
+        ok &= check("partial read: at most 128 KiB before the full parse",
+                    q(h, "STAGED_READ") and q(h, "FULL_PENDING") and 0 < q(h, "SRC_LEN") <= 131072)
+        shot(h, "staged-light")
+        cmd(h, "EDIT_TOGGLE", 0.06)
+        cmd(h, "SAVE", 0.05)
+        ok &= check("partial read: saving cannot publish a prefix",
+                    not q(h, "EDITING") and not q(h, "SAVES") and doc.read_bytes() == original)
+        fresh = "# Replacement\r\n\r\nРусский текст 漢字\r\n"
+        replacement = OUT / "new-staged.md"
+        replacement.write_bytes(fresh.encode())
+        replacement.replace(doc)
+        begin = time.monotonic()
+        cmd(h, "RELOAD", 0.01)
+        came = wait_for(lambda: q(h, "SRC_HASH") == src_hash(fresh) and not q(h, "FULL_PENDING"), 2, 0.03)
+        elapsed = time.monotonic() - begin
+        ok &= check("partial read: replacing the file cancels the 4 s worker",
+                    came and elapsed < 2 and not q(h, "EDITING") and not q(h, "STAGED_READ"),
+                    f"new model after {elapsed:.3f}s")
+        cmd(h, "THEME_DARK")
+        shot(h, "staged-dark")
+        ok &= check("partial read: old edit request stays cancelled",
+                    proc.poll() is None and not q(h, "EDITING") and doc.read_bytes() == fresh.encode())
+    finally:
+        close_edit(proc, h)
+    # A non-UTF-8 byte in the unread tail changes the decoder. Keep the recovered source intact.
+    body = (b"# Test\r\n\r\n" + b"word " * 10240 + b"\r\n\r\n# End\r\n\r\n" +
+            (b"a" * 800 + b"\r\n\r\n") * 1320 + b"\xff")
+    doc.write_bytes(body)
+    proc, h = launch_edit(doc, {"FASTMD_TEST_SLOW": "fullparse:1250", "FASTMD_ACP": "1251"})
+    try:
+        pending = q(h, "STAGED_READ") and q(h, "FULL_PENDING")
+        finished = wait_for(lambda: not q(h, "FULL_PENDING"), 6, 0.04)
+        ok &= check("partial read: the full file decides ANSI fallback",
+                    pending and finished and q(h, "SRC_HASH") == src_hash(body.decode("cp1251"))
+                    and doc.read_bytes() == body)
+    finally:
+        close_edit(proc, h)
+    return ok
+
+
+def test_first_present():
+    """Inspect the actual client pixels at the presentation marker without requesting another paint."""
+    import json
+    ok = True
+    for theme in ("light", "dark"):
+        marker = OUT / f"first-present-{theme}.json"
+        marker.unlink(missing_ok=True)
+        env = dict(ENV, FASTMD_BENCH_OUT=str(marker), FASTMD_BENCH_EXIT="0")
+        proc = subprocess.Popen([str(EXE), "--" + theme, str(MEDIUM)], env=env)
+        hwnd = None
+        try:
+            if not wait_for(marker.is_file, 5, 0.002):
+                raise RuntimeError("First presentation was not reported")
+            hwnd = find_window(proc.pid)
+            image = shot(hwnd, f"first-present-{theme}", paint=False)
+            data = json.loads(marker.read_bytes())
+            box = image.crop((120, 100, 860, 670)).convert("L").histogram()
+            ink, paper = sum(box[:112]), sum(box[160:])
+            if theme == "dark":
+                ink, paper = paper, ink
+            ok &= check(f"first frame ({theme}): client contains text after the real DwmFlush",
+                        data["marks"]["first_present"] <= data["t_content"] and
+                        "laid_out=0" not in data["notes"] and ink > 1000 and paper > ink,
+                        f"ink={ink}, paper={paper}, {data['notes']}")
+            ok &= check(f"first frame ({theme}): text services are active after showing the window",
+                        wait_for(lambda: q(hwnd, "TSF"), 3, 0.025))
+        finally:
+            if hwnd:
+                close_and_wait(proc, hwnd)
+            else:
+                proc.kill()
+                proc.wait()
+    return ok
+
+
+def test_staged_navigation():
+    """Protect the provisional text and leave the old document before the delayed worker finishes."""
+    doc, target, save = OUT / "staged-a.md", OUT / "staged-b.md", OUT / "staged-copy.md"
+    original = b"# A\n\n[next](staged-b.md)\n\n- [ ] pending\n\n" + (REPO / "bench/corpus/large.md").read_bytes()
+    text = "# B\n\nSecond document.\n"
+    doc.write_bytes(original)
+    target.write_bytes(text.encode())
+    save.unlink(missing_ok=True)
+    proc, h = launch_edit(doc, {"FASTMD_TEST_SLOW": "fullparse:2600", "FASTMD_SAVE_AS": str(save)})
+    try:
+        box = task_box(h, 0)
+        if box:
+            click(h, *box, wait=0.08)
+        cmd(h, "SAVE_AS", 0.06)
+        ok = check("partial read: neither a task click nor Save As writes a prefix",
+                   bool(box) and q(h, "FULL_PENDING") and q(h, "STAGED_READ") and not q(h, "SAVES")
+                   and q(h, "TASK", 0) == 0 and not save.exists() and doc.read_bytes() == original)
+        cmd(h, "EDIT_TOGGLE", 0.04)
+        post(h, WM_KEYDOWN, 0x09, 0, 0.08)  # Tab, Enter follow the relative link
+        start = time.perf_counter()
+        post(h, WM_KEYDOWN, 0x0D, 0, 0.02)
+        switched = wait_for(lambda: title_of(h).startswith(target.name) and q(h, "SRC_HASH") == src_hash(text), 1)
+        elapsed = time.perf_counter() - start
+        serial = q(h, "DOC_SERIAL")
+        time.sleep(2.7)
+        ok &= check("partial read: following a link leaves the new document and edit mode unchanged",
+                    switched and elapsed < 1 and not q(h, "EDITING") and not q(h, "FULL_PENDING")
+                    and q(h, "DOC_SERIAL") == serial and q(h, "SRC_HASH") == src_hash(text)
+                    and doc.read_bytes() == original and target.read_bytes() == text.encode(),
+                    f"switch {elapsed:.3f}s")
+    finally:
+        close_edit(proc, h)
+    return ok
+
+
+def test_staged_transition():
+    """Keep the viewport, refresh find and honour a source request only on a complete document."""
+    doc = OUT / "staged-transition.md"
+    text = "# Start\n\n" + "".join(f"Row {i} " + "plain text " * 60 + "\n\n" for i in range(90)) + "# Body\n\n"
+    text += ("marker word " * 40 + "\n\n") * 2600 + "# End\n\nfinalword\n"
+    body = text.encode("utf-8")
+    doc.write_bytes(body)
+    ok = True
+    proc, h = launch_edit(doc, {"FASTMD_TEST_SLOW": "fullparse:2600"})
+    try:
+        cmd(h, "FIND", 0.25)
+        u32.SendMessageW(q(h, "FIND_EDIT"), 0x00B1, 0, -1)
+        type_text(h, "marker", gap=0.01)
+        pending = q(h, "FULL_PENDING") and q(h, "STAGED_READ") and not q(h, "MATCHES")
+        ready = wait_for(lambda: not q(h, "FULL_PENDING"), 6, 0.025)
+        ok &= check("partial read: search beyond the prefix reaches the 100000 match cap",
+                    pending and ready and q(h, "MATCHES") == 100000, str(q(h, "MATCHES")))
+        cmd(h, "FIND_CLOSE")
+    finally:
+        close_edit(proc, h)
+
+    doc = OUT / "staged-anchor.md"
+    doc.write_bytes(body)
+    proc, h = launch_edit(doc, {"FASTMD_TEST_SLOW": "fullparse:1900"})
+    try:
+        wheel(h, 500, 300, -5, wait=0.55)
+        settled = wait_for(lambda: q(h, "SCROLLY") == q(h, "TARGETY"), 0.6, 0.025)
+        # Heights above the viewport can change during measurement. Check the same paragraph's
+        # screen position, both immediately after the swap and after height corrections.
+        block = max(i for i in range(20) if q(h, "BLOCK_Y", i) <= 0)
+        offset = q(h, "BLOCK_Y", block)
+        before = shot(h, "staged-before-swap").crop((100, 40, 820, 650))
+        pending = q(h, "FULL_PENDING")
+        ready = wait_for(lambda: not q(h, "FULL_PENDING"), 6, 0.025)
+        after = q(h, "BLOCK_Y", block)
+        time.sleep(0.5)
+        final = q(h, "BLOCK_Y", block)
+        painted = shot(h, "staged-after-swap").crop((100, 40, 820, 650))
+        ok &= check("partial read: scroll anchor survives the full parse",
+                    pending and ready and settled and block > 0 and abs(after - offset) <= 1
+                    and abs(final - offset) <= 1 and not ImageChops.difference(before, painted).getbbox(),
+                    f"block {block} at {offset} -> {after} -> {final}")
+    finally:
+        close_edit(proc, h)
+
+    # A directory notification alone cannot distinguish files with identical timestamps and sizes.
+    swapped = OUT / "staged-identical-stamp.md"
+    swapped.write_bytes(body)
+    stamp = swapped.stat().st_mtime_ns
+    proc, h = launch_edit(swapped, {"FASTMD_TEST_SLOW": "fullparse:1600"})
+    try:
+        pending = q(h, "STAGED_READ") and q(h, "FULL_PENDING")
+        cmd(h, "EDIT_TOGGLE", 0.02)
+        changed = text.replace("finalword", "otherword")
+        replacement = OUT / "same-size.md"
+        replacement.write_bytes(changed.encode())
+        os.utime(replacement, ns=(stamp, stamp))
+        replacement.replace(swapped)
+        reloaded = wait_for(lambda: q(h, "RELOADS") and not q(h, "FULL_PENDING"), 8, 0.05)
+        ok &= check("partial read: same-size same-time replacement is detected by file identity",
+                    pending and reloaded and not q(h, "EDITING") and swapped.stat().st_mtime_ns == stamp
+                    and swapped.stat().st_size == len(body) and q(h, "SRC_HASH") == src_hash(changed)
+                    and swapped.read_bytes() == changed.encode())
+    finally:
+        close_edit(proc, h)
+
+    proc, h = launch_edit(doc, {"FASTMD_TEST_SLOW": "fullparse:1600"})
+    try:
+        keys(h, [0xBF], ctrl=True)
+        pending = q(h, "FULL_PENDING") and not q(h, "SOURCE_VIEW")
+        ready = wait_for(lambda: q(h, "SOURCE_VIEW"), 6, 0.025)
+        ok &= check("partial read: Ctrl+/ waits for the full source",
+                    pending and ready and q(h, "EDITING") and q(h, "SRC_HASH") == src_hash(text)
+                    and doc.read_bytes() == body)
+    finally:
+        close_edit(proc, h)
+
+    proc, h = launch_edit(doc, {"FASTMD_TEST_HOOKS": "1", "FASTMD_TEST_NO_PARSE_THREAD": "1"})
+    try:
+        ok &= check("partial read: thread creation failure still completes the model",
+                    q(h, "STAGED_READ") and not q(h, "FULL_PENDING") and q(h, "SRC_HASH") == src_hash(text))
+    finally:
+        close_edit(proc, h)
+
+    proc, h = launch_edit(doc, {"FASTMD_TEST_SLOW": "fullparse:8000"})
+    try:
+        pending = q(h, "FULL_PENDING")
+        cmd(h, "EDIT_TOGGLE", 0.04)
+        start = time.monotonic()
+    finally:
+        close_edit(proc, h)
+    elapsed = time.monotonic() - start
+    ok &= check("partial read: closing with an 8 s job leaves the entire file intact",
+                pending and elapsed < 2 and proc.returncode == 0 and doc.read_bytes() == body, f"{elapsed:.3f}s")
+    return ok
+
+
 def test_edit_fullpending():
     """§2.1: a double click while a big document's full parse runs shows the toast, and edit mode follows by itself once
     the full model is there (FASTMD_TEST_SLOW=fullparse:1500)"""
@@ -2708,14 +2971,18 @@ def test_edit_fullpending():
         first = q(hwnd, "BLOCK_COUNT")
         enter_edit(hwnd, 2, dx=4, wait=False)
         img = shot(hwnd, "94-edit-fullpending")
-        early = q(hwnd, "EDITING") == 0 and toast_shown(img, hwnd)
+        early = q(hwnd, "EDITING") == 0 and q(hwnd, "FULL_PENDING") and toast_shown(img, hwnd)
         t0 = time.perf_counter()
         came = wait_for(lambda: q(hwnd, "EDITING") == 1, 4.0, 0.05)
         dt = time.perf_counter() - t0
         ok &= check("edit 2a: during the full parse the entry waits (toast), then happens by itself",
                     early and came and q(hwnd, "BLOCK_COUNT") > first, f"early {early}, came {came} after {dt:.2f} s, "
                     f"blocks {first} → {q(hwnd, 'BLOCK_COUNT')}")
+        ok &= check("edit 2a: full source loaded before the editor can save",
+                    proc.poll() is None and not q(hwnd, "FULL_PENDING") and
+                    q(hwnd, "SRC_HASH") == src_hash(doc.read_bytes().decode("utf-8-sig")))
         post(hwnd, WM_KEYDOWN, VK["esc"], 0, 0.8)
+        ok &= check("edit 2a: window still alive after edit exit", proc.poll() is None)
     finally:
         close_edit(proc, hwnd)
     return ok
@@ -6690,6 +6957,7 @@ def main():
              ("drag", lambda: test_drag(doc)), ("math", test_math), ("wide_diagram", test_wide_diagram),
              ("update", test_update), ("broken_html", test_broken_html), ("tasks", test_tasks),
              ("scroll_frames", test_scroll_frames), ("image_scaling", lambda: test_image_scaling(doc)),
+             ("scale_cancel", test_scale_cancel),
              ("columns", lambda: test_columns(doc)), ("settings", lambda: test_settings(doc)),
              ("placement", lambda: test_placement(doc)), ("map_selfcheck", test_map_selfcheck),
              ("copy_md_exact", test_copy_md_exact), ("image_race", test_image_race),
@@ -6697,6 +6965,10 @@ def main():
              ("splice_hook", test_splice_hook), ("save_fault", test_save_fault), ("reading_touch", test_reading_touch),
              ("locked_at_open", test_locked_at_open), ("modal_scope", test_modal_scope),
              ("edit_enter_leave", test_edit_enter_leave), ("edit_fullpending", test_edit_fullpending),
+             ("edit_staged_read", test_edit_staged_read),
+             ("staged_transition", test_staged_transition),
+             ("edit_staged_navigation", test_staged_navigation),
+             ("first_present", test_first_present),
              ("edit_typing_utf8", lambda: edit_typing("utf8")), ("edit_typing_bomcrlf", lambda: edit_typing("bomcrlf")),
              ("edit_typing_utf16", lambda: edit_typing("utf16")), ("edit_typing_ansi", lambda: edit_typing("ansi")),
              ("edit_keys_once", test_edit_keys_once), ("edit_surrogates", test_edit_surrogates),

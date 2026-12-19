@@ -1,0 +1,577 @@
+{
+ "corpus": "large.md",
+ "sha256": {
+  "fastmd-app": "307babea221f01e541a4ed7118afcc3b6abdb93218f46d1abe608d8bf9cb94e1",
+  "FastMD-1.4.3": "11491c6df1c23a85321cf0565474bc17141d16cc4c316a09aa3c212b9dd4f4fc",
+  "experimental-after-paint": "8041df1d50ec976a66a83c5689cfd82b53bcd72b26031522bf93c43d26fc5872"
+ },
+ "corpus_sha256": "5256d32d29d48a56d08e261977e3912474ebd4b67a7c215d626a5c3357148961",
+ "initial": [
+  {
+   "build": "FastMD-1.4.3",
+   "run": 0,
+   "full_ms": 116.6047,
+   "first_search_ms": 11.9821,
+   "enter_edit_ms": 80.8639
+  },
+  {
+   "build": "fastmd-app",
+   "run": 0,
+   "full_ms": 118.806,
+   "first_search_ms": 9.0512,
+   "enter_edit_ms": 67.6203
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 1,
+   "full_ms": 68.8979,
+   "first_search_ms": 11.6474,
+   "enter_edit_ms": 69.124
+  },
+  {
+   "build": "fastmd-app",
+   "run": 1,
+   "full_ms": 78.8108,
+   "first_search_ms": 14.0915,
+   "enter_edit_ms": 72.7507
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 2,
+   "full_ms": 67.5197,
+   "first_search_ms": 9.0687,
+   "enter_edit_ms": 65.6523
+  },
+  {
+   "build": "fastmd-app",
+   "run": 2,
+   "full_ms": 68.4603,
+   "first_search_ms": 11.569,
+   "enter_edit_ms": 67.5824
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 3,
+   "full_ms": 58.6213,
+   "first_search_ms": 12.1215,
+   "enter_edit_ms": 65.2862
+  },
+  {
+   "build": "fastmd-app",
+   "run": 3,
+   "full_ms": 78.7289,
+   "first_search_ms": 10.5603,
+   "enter_edit_ms": 67.2729
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 4,
+   "full_ms": 65.2065,
+   "first_search_ms": 11.6491,
+   "enter_edit_ms": 66.4159
+  },
+  {
+   "build": "fastmd-app",
+   "run": 4,
+   "full_ms": 69.0558,
+   "first_search_ms": 12.0125,
+   "enter_edit_ms": 66.4444
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 5,
+   "full_ms": 63.5578,
+   "first_search_ms": 9.9571,
+   "enter_edit_ms": 67.2752
+  },
+  {
+   "build": "fastmd-app",
+   "run": 5,
+   "full_ms": 73.1092,
+   "first_search_ms": 17.5302,
+   "enter_edit_ms": 64.8829
+  }
+ ],
+ "order_a": [
+  {
+   "build": "FastMD-1.4.3",
+   "run": 0,
+   "full_ms": 115.3729,
+   "first_search_ms": 13.4529,
+   "enter_edit_ms": 65.9082
+  },
+  {
+   "build": "fastmd-app",
+   "run": 0,
+   "full_ms": 106.1853,
+   "first_search_ms": 11.5149,
+   "enter_edit_ms": 65.8557
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 0,
+   "full_ms": 109.614,
+   "first_search_ms": 12.9927,
+   "enter_edit_ms": 64.7834
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 1,
+   "full_ms": 62.9543,
+   "first_search_ms": 15.173,
+   "enter_edit_ms": 66.7206
+  },
+  {
+   "build": "fastmd-app",
+   "run": 1,
+   "full_ms": 81.8382,
+   "first_search_ms": 12.705,
+   "enter_edit_ms": 71.9327
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 1,
+   "full_ms": 73.6467,
+   "first_search_ms": 9.495,
+   "enter_edit_ms": 71.9262
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 2,
+   "full_ms": 62.973,
+   "first_search_ms": 8.1965,
+   "enter_edit_ms": 66.4318
+  },
+  {
+   "build": "fastmd-app",
+   "run": 2,
+   "full_ms": 74.2147,
+   "first_search_ms": 11.8531,
+   "enter_edit_ms": 69.2825
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 2,
+   "full_ms": 71.5456,
+   "first_search_ms": 15.0676,
+   "enter_edit_ms": 70.5084
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 3,
+   "full_ms": 56.4729,
+   "first_search_ms": 10.9597,
+   "enter_edit_ms": 63.5261
+  },
+  {
+   "build": "fastmd-app",
+   "run": 3,
+   "full_ms": 71.6295,
+   "first_search_ms": 8.8266,
+   "enter_edit_ms": 67.2938
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 3,
+   "full_ms": 68.9165,
+   "first_search_ms": 10.5962,
+   "enter_edit_ms": 66.765
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 4,
+   "full_ms": 71.1682,
+   "first_search_ms": 8.0768,
+   "enter_edit_ms": 61.8077
+  },
+  {
+   "build": "fastmd-app",
+   "run": 4,
+   "full_ms": 71.5202,
+   "first_search_ms": 8.5311,
+   "enter_edit_ms": 67.6341
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 4,
+   "full_ms": 66.3227,
+   "first_search_ms": 11.9257,
+   "enter_edit_ms": 66.5147
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 5,
+   "full_ms": 72.5529,
+   "first_search_ms": 8.4011,
+   "enter_edit_ms": 66.9748
+  },
+  {
+   "build": "fastmd-app",
+   "run": 5,
+   "full_ms": 67.6406,
+   "first_search_ms": 11.2112,
+   "enter_edit_ms": 65.4689
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 5,
+   "full_ms": 63.9579,
+   "first_search_ms": 11.3651,
+   "enter_edit_ms": 67.61
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 6,
+   "full_ms": 59.2522,
+   "first_search_ms": 8.3992,
+   "enter_edit_ms": 65.6097
+  },
+  {
+   "build": "fastmd-app",
+   "run": 6,
+   "full_ms": 75.7419,
+   "first_search_ms": 9.5815,
+   "enter_edit_ms": 66.0794
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 6,
+   "full_ms": 69.2741,
+   "first_search_ms": 12.3,
+   "enter_edit_ms": 67.1735
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 7,
+   "full_ms": 57.4444,
+   "first_search_ms": 11.6105,
+   "enter_edit_ms": 69.0114
+  },
+  {
+   "build": "fastmd-app",
+   "run": 7,
+   "full_ms": 82.8017,
+   "first_search_ms": 11.139,
+   "enter_edit_ms": 70.7805
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 7,
+   "full_ms": 73.9515,
+   "first_search_ms": 15.4763,
+   "enter_edit_ms": 73.5472
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 8,
+   "full_ms": 63.7187,
+   "first_search_ms": 9.665,
+   "enter_edit_ms": 65.9944
+  },
+  {
+   "build": "fastmd-app",
+   "run": 8,
+   "full_ms": 70.7148,
+   "first_search_ms": 12.2056,
+   "enter_edit_ms": 70.5036
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 8,
+   "full_ms": 78.533,
+   "first_search_ms": 13.8833,
+   "enter_edit_ms": 78.7661
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 9,
+   "full_ms": 72.6771,
+   "first_search_ms": 12.3927,
+   "enter_edit_ms": 84.243
+  },
+  {
+   "build": "fastmd-app",
+   "run": 9,
+   "full_ms": 77.1057,
+   "first_search_ms": 14.8736,
+   "enter_edit_ms": 69.4063
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 9,
+   "full_ms": 74.2841,
+   "first_search_ms": 8.8933,
+   "enter_edit_ms": 69.6513
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 10,
+   "full_ms": 72.8202,
+   "first_search_ms": 10.8403,
+   "enter_edit_ms": 71.9867
+  },
+  {
+   "build": "fastmd-app",
+   "run": 10,
+   "full_ms": 76.5022,
+   "first_search_ms": 12.2213,
+   "enter_edit_ms": 64.2717
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 10,
+   "full_ms": 67.7678,
+   "first_search_ms": 12.104,
+   "enter_edit_ms": 67.7919
+  }
+ ],
+ "order_b": [
+  {
+   "build": "experimental-after-paint",
+   "run": 0,
+   "full_ms": 77.4021,
+   "first_search_ms": 16.3512,
+   "enter_edit_ms": 66.0461
+  },
+  {
+   "build": "fastmd-app",
+   "run": 0,
+   "full_ms": 73.9987,
+   "first_search_ms": 11.8245,
+   "enter_edit_ms": 70.4539
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 0,
+   "full_ms": 64.2578,
+   "first_search_ms": 15.2756,
+   "enter_edit_ms": 79.7557
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 1,
+   "full_ms": 79.1604,
+   "first_search_ms": 12.3848,
+   "enter_edit_ms": 76.6075
+  },
+  {
+   "build": "fastmd-app",
+   "run": 1,
+   "full_ms": 77.2491,
+   "first_search_ms": 12.9786,
+   "enter_edit_ms": 70.7881
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 1,
+   "full_ms": 65.6298,
+   "first_search_ms": 14.9506,
+   "enter_edit_ms": 69.8364
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 2,
+   "full_ms": 69.9087,
+   "first_search_ms": 12.2969,
+   "enter_edit_ms": 70.7563
+  },
+  {
+   "build": "fastmd-app",
+   "run": 2,
+   "full_ms": 88.6652,
+   "first_search_ms": 10.966,
+   "enter_edit_ms": 74.4454
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 2,
+   "full_ms": 64.1998,
+   "first_search_ms": 13.0856,
+   "enter_edit_ms": 66.8685
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 3,
+   "full_ms": 69.0825,
+   "first_search_ms": 13.3219,
+   "enter_edit_ms": 68.4332
+  },
+  {
+   "build": "fastmd-app",
+   "run": 3,
+   "full_ms": 71.2142,
+   "first_search_ms": 13.0539,
+   "enter_edit_ms": 67.8557
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 3,
+   "full_ms": 73.9969,
+   "first_search_ms": 12.7991,
+   "enter_edit_ms": 71.26
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 4,
+   "full_ms": 69.1234,
+   "first_search_ms": 13.3875,
+   "enter_edit_ms": 67.2555
+  },
+  {
+   "build": "fastmd-app",
+   "run": 4,
+   "full_ms": 72.0023,
+   "first_search_ms": 11.3197,
+   "enter_edit_ms": 67.5116
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 4,
+   "full_ms": 62.0825,
+   "first_search_ms": 11.4486,
+   "enter_edit_ms": 66.2045
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 5,
+   "full_ms": 74.201,
+   "first_search_ms": 11.4784,
+   "enter_edit_ms": 74.7159
+  },
+  {
+   "build": "fastmd-app",
+   "run": 5,
+   "full_ms": 73.803,
+   "first_search_ms": 18.0954,
+   "enter_edit_ms": 74.1287
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 5,
+   "full_ms": 64.5921,
+   "first_search_ms": 12.8898,
+   "enter_edit_ms": 63.5865
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 6,
+   "full_ms": 74.5125,
+   "first_search_ms": 7.7531,
+   "enter_edit_ms": 69.3712
+  },
+  {
+   "build": "fastmd-app",
+   "run": 6,
+   "full_ms": 82.8993,
+   "first_search_ms": 10.3571,
+   "enter_edit_ms": 86.1263
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 6,
+   "full_ms": 72.8683,
+   "first_search_ms": 12.6549,
+   "enter_edit_ms": 72.3517
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 7,
+   "full_ms": 67.9457,
+   "first_search_ms": 9.7446,
+   "enter_edit_ms": 65.4746
+  },
+  {
+   "build": "fastmd-app",
+   "run": 7,
+   "full_ms": 80.4104,
+   "first_search_ms": 11.1645,
+   "enter_edit_ms": 67.821
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 7,
+   "full_ms": 69.4694,
+   "first_search_ms": 9.965,
+   "enter_edit_ms": 64.8061
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 8,
+   "full_ms": 64.0197,
+   "first_search_ms": 11.9928,
+   "enter_edit_ms": 65.188
+  },
+  {
+   "build": "fastmd-app",
+   "run": 8,
+   "full_ms": 67.5584,
+   "first_search_ms": 8.8064,
+   "enter_edit_ms": 65.9647
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 8,
+   "full_ms": 67.2755,
+   "first_search_ms": 12.388,
+   "enter_edit_ms": 70.029
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 9,
+   "full_ms": 66.2915,
+   "first_search_ms": 11.9555,
+   "enter_edit_ms": 66.2572
+  },
+  {
+   "build": "fastmd-app",
+   "run": 9,
+   "full_ms": 70.5666,
+   "first_search_ms": 11.1642,
+   "enter_edit_ms": 65.0383
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 9,
+   "full_ms": 60.2422,
+   "first_search_ms": 11.5114,
+   "enter_edit_ms": 69.5773
+  },
+  {
+   "build": "experimental-after-paint",
+   "run": 10,
+   "full_ms": 81.1891,
+   "first_search_ms": 18.4632,
+   "enter_edit_ms": 72.571
+  },
+  {
+   "build": "fastmd-app",
+   "run": 10,
+   "full_ms": 76.0666,
+   "first_search_ms": 13.5339,
+   "enter_edit_ms": 67.0666
+  },
+  {
+   "build": "FastMD-1.4.3",
+   "run": 10,
+   "full_ms": 59.7465,
+   "first_search_ms": 12.1387,
+   "enter_edit_ms": 67.8593
+  }
+ ],
+ "writes": [
+  {
+   "build": "fastmd-app",
+   "saved_bytes": 3786325,
+   "reopened": true,
+   "source_ms": 92.4634,
+   "input_save_ms": 140.7376
+  },
+  {
+   "build": "fastmd-app",
+   "saved_bytes": 37863214,
+   "reopened": true,
+   "source_ms": 807.7293,
+   "input_save_ms": 831.2952
+  }
+ ]
+}

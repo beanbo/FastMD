@@ -549,14 +549,19 @@ static void AfterFirstFrame() {
     if (g.cfg.scrollTest) ScrollTest();
 }
 
+// ShowWindow can activate a visible window before it returns. Paint the prepared page
+// before Windows sets up text input, but keep COM and background jobs out of WM_ACTIVATE.
+static bool g_showing = false;
+
 static void OnPaint() {
     PAINTSTRUCT ps;
     HDC hdc = BeginPaint(g.hwnd, &ps);
     BenchWindowShown();
+    const bool firstPaint = !g.ready;
     WaitReady();
     Present(hdc);
     EndPaint(g.hwnd, &ps);
-    if (g.firstFrame) {
+    if (firstPaint) {
         Mark("first_present");
         char notes[96];
         sprintf_s(notes, "dwrite-gdi blocks=%u laid_out=%u", (unsigned)g.doc.blocks.size(), g.cachedCount);
@@ -565,7 +570,7 @@ static void OnPaint() {
             PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
             return;
         }
-        AfterFirstFrame();
+        if (!g_showing) AfterFirstFrame();
     }
 }
 
@@ -1137,6 +1142,9 @@ static LRESULT Query(WPARAM q, LPARAM lp) {
         return b < 0 ? -1 : (LRESULT)MAKELONG(b, c);
     }
     case Q_COLUMN: return g.cfg.column;
+    case Q_SCALING_IMAGES: return g.scalingImages;
+    case Q_FULL_PENDING: return g.fullPending;
+    case Q_STAGED_READ: return g.stagedRead;
     case Q_UNTITLED: return g.untitled ? 1 : 0;
     case Q_FONT_SET: return g.typo.fontSet;
     case Q_FONT_SIZE: return g.cfg.fontSize;
@@ -1336,6 +1344,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_findHadFocus = FindInputFocused();
             EditPopupDismiss();  // (deactivation closes a popover, §2.4)
         } else {
+            if (g_showing && !g.ready && !HIWORD(wp) && IsWindowVisible(hwnd)) {
+                UpdateWindow(hwnd);
+            }
             // back from another program: a picture that could not be read is tried again if its file changed; a file
             // edit mode could not write to is looked at again
             if (g.ready && !g.firstFrame) {
@@ -1416,6 +1427,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g.editModal > 0) SetTimer(hwnd, TIMER_RELOAD, 250, nullptr);
             else OnFileChanged();
         }
+        else if (wp == TIMER_FULLDOC) OnFullDoc();
         else if (wp == TIMER_UPDATE) UpdateCheckAsync();  // hourly: asks GitHub only once a day has passed
         else if (wp == TIMER_TSF) { KillTimer(hwnd, TIMER_TSF); StartTextServices(); }
         else if (wp >= TIMER_CARET && wp <= TIMER_EDIT_UI) EditTimer(wp);
@@ -1471,7 +1483,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (!EditDeferred(msg, wp, lp)) EditOnPreview((PreviewResult*)lp);
         return 0;
     case WM_APP_UPDATE: OnUpdateMessage(wp, lp); return 0;
-    case WM_APP_SCALED: OnScaledImages((std::vector<ScaledImage>*)lp); return 0;
+    case WM_APP_SCALED: OnScaledImages((std::vector<ScaledImage>*)lp, (uint32_t)wp); return 0;
     case WM_APP_FILECHANGED: SetTimer(hwnd, TIMER_RELOAD, 120, nullptr); return 0;  // debounce editor save bursts
     case WM_APP_POSITIONS: OnPositionsLoaded((std::vector<PosEntry>*)lp); return 0;
     case WM_APP_FINDINPUT: if (g.ready) FindOnInput(wp, lp); return 0;
@@ -1543,14 +1555,15 @@ static float ArgNumber(const wchar_t* s, const wchar_t** end) {
 
 static int MessageLoop() {
     MSG msg;
-    for (;;) {
+    bool quit = false;
+    while (!quit) {
         if (g.animating || g.barSliding) {  // a scroll glide, edit mode's bar sliding in or out: one frame per refresh
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-                if (msg.message == WM_QUIT) goto done;
+                if (msg.message == WM_QUIT) { quit = true; break; }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            if ((!g.animating && !g.barSliding) || g.closing) continue;
+            if (quit || (!g.animating && !g.barSliding) || g.closing) continue;
             if (g.barSliding) EditSlideStep();
             if (g.animating) {
                 // the frame is drawn on whole device pixels (Render snaps the scroll), so a step below half a pixel
@@ -1567,7 +1580,6 @@ static int MessageLoop() {
             DispatchMessageW(&msg);
         }
     }
-done:
     g.closing = true;
     StopWatcher();
     ExitProcess(0);  // workers may still run (measure / images): no orderly teardown needed for a viewer
@@ -1649,6 +1661,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         g.path = GetFullPathNameW(path.c_str(), MAX_PATH * 4, full, nullptr) ? full : path;
     }
     g.docThread = CreateThread(nullptr, 0, StartupDocThread, nullptr, 0, nullptr);
+    if (!g.docThread) StartupDocThread(nullptr);  // the first paint always needs a canvas
 
     if (g.cfg.noIme) ImmDisableIME(0);  // UI thread only: the find box runs on its own thread with IME
     WNDCLASSEXW wc{sizeof(wc)};
@@ -1692,8 +1705,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int cmd = show;
     bool plainShow = show == SW_SHOWNORMAL || show == SW_SHOWDEFAULT || show == SW_SHOW;
     if (placed && g_saved.maximized && plainShow) cmd = SW_SHOWMAXIMIZED;
+    g_showing = true;
     ShowWindow(g.hwnd, cmd);
+    g_showing = false;
     Mark("shown");
+    if (g.ready && g.firstFrame && !g.closing) AfterFirstFrame();
     UpdateWindow(g.hwnd);
     return MessageLoop();
 }
