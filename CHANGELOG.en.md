@@ -4,7 +4,7 @@
 
 Format: [version] — date — what changed. Plans are in [docs/PLAN.md](docs/PLAN.en.md).
 
-## [1.5.0] — release candidate
+## [1.5.0] — 19.12.2026
 
 - FastMD paints the prepared page during window activation. IME input remains enabled by default.
 - For eligible local files of at least 1 MiB, the reader starts with 128 KiB and loads the rest in the background. Editing, source view and saving wait for the full file.
@@ -12,7 +12,7 @@ Format: [version] — date — what changed. Plans are in [docs/PLAN.md](docs/PL
 - The updater checks SHA-256 and compares the written bytes to the verified download. An interrupted download preserves the previous installer.
 - Fixed incremental builds with localized MSVC when headers change.
 
-[Details and measurements](docs/RELEASE-1.5.0.md#english)
+[Downloads](https://github.com/beanbo/FastMD/releases/tag/v1.5.0) · [Release notes](https://github.com/beanbo/FastMD/blob/v1.5.0/docs/RELEASE-1.5.0.md#english)
 
 ## [1.4.3] — 11.12.2026
 

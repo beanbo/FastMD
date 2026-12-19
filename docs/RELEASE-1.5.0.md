@@ -4,7 +4,7 @@
 
 ## English
 
-**Release candidate for Windows x64.** FastMD can paint the first page as soon as the window is visible, while Windows finishes activating it. The editor still uses the system input method by default.
+**Windows x64.** FastMD can paint the first page as soon as the window is visible, while Windows finishes activating it. The editor still uses the system input method by default.
 
 On the reference PC, median time to the first page fell from 93.6 to 77.9 ms for the 53 KiB file and from 91.9 to 78.3 ms for the 3.7 MB file. Both versions ran in the same round of 12 warm launches per file. In a separate VM test the full 3.7 MB model was ready about 11 ms later than in 1.4.3.
 
@@ -16,11 +16,11 @@ Ctrl+F now filters possible matches faster on x64. Zooming gives visible picture
 
 The portable ZIP contains the viewer and its companion libraries. Extract them together. The installer targets the current Windows user. Both files have separate SHA-256 checksums.
 
-[Startup measurements](../bench/results/guard-v1.5.0.json) · [Large files](../bench/results/guard-v1.5.0-large.json) · [Reader and search](../bench/results/guard-v1.5.0-reader.json)
+[Startup measurements](https://github.com/beanbo/FastMD/blob/v1.5.0/bench/results/guard-v1.5.0.json) · [Large files](https://github.com/beanbo/FastMD/blob/v1.5.0/bench/results/guard-v1.5.0-large.json) · [Reader and search](https://github.com/beanbo/FastMD/blob/v1.5.0/bench/results/guard-v1.5.0-reader.json)
 
 ## Русский
 
-**Кандидат в выпуск для Windows x64.** FastMD показывает первую страницу, как только окно становится видимым. Windows в это время завершает активацию окна. Редактор по-прежнему поддерживает системные методы ввода.
+**Windows x64.** FastMD показывает первую страницу, как только окно становится видимым. Windows в это время завершает активацию окна. Редактор по-прежнему поддерживает системные методы ввода.
 
 На контрольном ПК медиана времени до первой страницы сократилась с 93,6 до 77,9 мс на файле 53 КиБ и с 91,9 до 78,3 мс на файле 3,7 МБ. Для каждой версии выполнили по 12 тёплых запусков на документ в одной серии. В отдельной проверке на виртуальной машине полная модель файла 3,7 МБ была готова примерно на 11 мс позже, чем в 1.4.3.
 
@@ -32,4 +32,4 @@ Ctrl+F быстрее находит возможные совпадения н�
 
 Для переносной версии распакуйте ZIP вместе со всеми библиотеками. Установщик ставит программу для текущего пользователя Windows. У обоих файлов есть отдельные контрольные суммы SHA-256.
 
-[Методика, результаты и ограничения](MEASUREMENTS-1.5.0.ru.md)
+[Методика, результаты и ограничения](https://github.com/beanbo/FastMD/blob/v1.5.0/docs/MEASUREMENTS-1.5.0.ru.md)

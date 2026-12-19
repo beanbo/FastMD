@@ -2,22 +2,22 @@
 
 English · [Русский](README.ru.md)
 
-**A native Markdown reader and editor for Windows.** FastMD 1.4.3 displayed a 53 KB document in **65.5 ms** on the reference PC, measured from process launch to the first rendered frame. [Startup measurements](bench/results/guard-v1.4.3.json)
+**A native Markdown reader and editor for Windows.** FastMD 1.5.0 displayed a 53 KiB document in **77.9 ms**. Version 1.4.3 took 93.6 ms in the same interleaved run. [Startup measurements](bench/results/guard-v1.5.0.json)
 
 *C++20, Win32, DirectWrite, md4c. The interface supports English, Russian and Simplified Chinese.*
 
 ![FastMD 0.2: table of contents, code, lists](docs/img/fastmd-0.2-light.png)
 
-The [1.5.0 release candidate](docs/RELEASE-1.5.0.md#english) adds staged reads for large documents and an earlier first paint. The download links below point to the published release.
+Read and scroll the opening section of a large local document while the remaining text loads.
 
 ## Download
 
 **[Download the latest stable release](https://github.com/beanbo/FastMD/releases/latest)**
 
 1. [FastMD-Setup.exe](https://github.com/beanbo/FastMD/releases/latest/download/FastMD-Setup.exe) — a per-user install, no administrator rights: a Start menu shortcut, the `.md` association, a preview pane in Explorer. Uninstalls through Settings → Apps.
-2. Or [FastMD-1.4.3-win-x64.zip](https://github.com/beanbo/FastMD/releases/download/v1.4.3/FastMD-1.4.3-win-x64.zip) — unpack it anywhere and run `FastMD.exe`; to make `.md` files open on a double click, pick "Open .md files with FastMD…" from the context menu and confirm the choice in Settings.
+2. Or [FastMD-1.5.0-win-x64.zip](https://github.com/beanbo/FastMD/releases/download/v1.5.0/FastMD-1.5.0-win-x64.zip) — unpack it anywhere and run `FastMD.exe`; to make `.md` files open on a double click, pick "Open .md files with FastMD…" from the context menu and confirm the choice in Settings.
 
-[What’s new in 1.4.3](docs/RELEASE-1.4.3.md#english)
+[What’s new in 1.5.0](docs/RELEASE-1.5.0.md#english)
 
 The exe is not signed yet, so on the first run Windows SmartScreen may warn you: "More info" → "Run anyway". Code signing is waiting on a certificate (task 5.5).
 
@@ -35,7 +35,7 @@ The stack was picked by measurement: 12 prototypes, 47 variants, one harness and
 | Electron (the Typora, Obsidian class) | 753–903 |
 | VS Code, the window alone | 1,138 |
 
-FastMD itself in the control run: 66.7 ms against 79.2 ms for the empty window under the same conditions. Everything added since then works off the critical path of the first frame.
+For a 3.7 MB document, the first frame took 78.3 ms in 1.5.0 and 91.9 ms in 1.4.3. Each figure is the median of 12 warm launches on the reference PC.
 
 The techniques that matter:
 
